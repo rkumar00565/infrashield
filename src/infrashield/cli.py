@@ -160,6 +160,24 @@ def report(scan: int = typer.Option(..., "--scan"), out: Path = typer.Option(Pat
 
 
 @app.command()
+def export(scan: int = typer.Option(..., "--scan"), fmt: str = typer.Option(..., "--format", help="csv or pdf"),
+           out: Path = typer.Option(..., "--out"), db: Path = DB_OPTION):
+    """Export a scan's findings as CSV or PDF."""
+    from . import export as exporting
+    try:
+        if fmt == "csv":
+            out.write_text(exporting.findings_csv(Store(db), scan), encoding="utf-8")
+        elif fmt == "pdf":
+            out.write_bytes(exporting.scan_pdf(Store(db), scan))
+        else:
+            raise ValueError("--format must be csv or pdf")
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    console.print(f"[green]Wrote {out}[/green]")
+
+
+@app.command()
 def keygen(out: Path = typer.Option(Path(".infrashield/keys/id_ed25519"), "--out")):
     """Create the InfraShield SSH keypair (private key stays on this machine, mode 0600)."""
     import os
@@ -215,6 +233,7 @@ def scans(db: Path = DB_OPTION):
 def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.Option(..., "--to"),
             json_out: Path | None = typer.Option(None, "--json", help="Also write machine-readable JSON."),
             html_out: Path | None = typer.Option(None, "--html", help="Also write a standalone HTML comparison."),
+            csv_out: Path | None = typer.Option(None, "--csv", help="Also write the comparison as CSV."),
             db: Path = DB_OPTION):
     """Compare two scans. Exit 0 nothing new, 1 new failures, 2 comparison incomplete."""
     import json
@@ -242,6 +261,9 @@ def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.O
         console.print(f"[yellow]Not compared[/yellow] {asset}: {reason}")
     if json_out:
         json_out.write_text(json.dumps(c.to_dict(), indent=2), encoding="utf-8")
+    if csv_out:
+        from . import export as exporting
+        csv_out.write_text(exporting.comparison_csv(c), encoding="utf-8")
     if html_out:
         html_out.write_text(comparing.render_html(Store(db), c), encoding="utf-8")
         console.print(f"HTML comparison written to {html_out}")

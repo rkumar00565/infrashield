@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 108 passed
+uv run pytest            # expect: 111 passed
 uv run infrashield --help
 ```
 
@@ -177,6 +177,15 @@ uv run infrashield report --scan 1 --out report.html
 ```
 One self-contained HTML file (works offline, dark-mode aware): executive summary, coverage, severity bars, priority findings, unreachable hosts, per-host details with redacted evidence, and scope/limitations. All scanner data is HTML-escaped. Not yet available: PDF, CSV, SARIF.
 
+## 8b. Export (CSV / PDF)
+
+```bash
+uv run infrashield export --scan 1 --format csv --out findings.csv
+uv run infrashield export --scan 1 --format pdf --out report.pdf       # failed checks + unreachable hosts
+uv run infrashield compare --from 1 --to 2 --csv diff.csv              # adds category + note columns
+```
+CSV cells starting with `=`, `+`, `-`, `@` are prefixed with `'` so spreadsheets never execute them. Exports carry summary fields only (no raw evidence).
+
 ## 9. Compare two scans
 
 ```bash
@@ -267,5 +276,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              108 tests
+tests/              111 tests
 ```
