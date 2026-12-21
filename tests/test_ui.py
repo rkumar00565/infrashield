@@ -370,3 +370,13 @@ def test_dashboard_uses_latest_scan_that_included_each_host(env):
     scan.persist(s, "p", [scan.HostResult("h1", True, "", [])], ())            # later scan covered only h1, and it is clean
     page = a.get("/").text
     assert page.count("1 failing") == 1 and "clean" in page                  # h2 keeps its result from scan 1
+
+
+def test_viewer_does_not_see_admin_controls(env):
+    db, client, tokens, app = env
+    sid = seed_scan(db)
+    v, a = client("vic"), client("alice")
+    for path in ("/", f"/scans/{sid}"):
+        t = v.get(path).text
+        assert "Add host" not in t and "Fix vulnerabilities" not in t and "Add Kubernetes" not in t and "No SSH keys" not in t
+    assert "Fix vulnerabilities" in a.get(f"/scans/{sid}").text and "Add host" in a.get("/").text

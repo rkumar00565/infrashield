@@ -22,6 +22,6 @@ button.sec,.btn.sec{background:transparent;color:var(--accent)}button.danger{bac
 code,pre{font-family:ui-monospace,monospace;font-size:13px}pre{background:var(--card);border:1px solid var(--line);padding:10px;overflow:auto;border-radius:6px;white-space:pre-wrap;word-break:break-all}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 </style></head><body>
-{% if user %}<nav><b>InfraShield</b><a href="/">Dashboard</a><a href="/hosts/new">Add host</a><a href="/clusters/new">Add Kubernetes</a><a href="/scans">Scans</a><a href="/plans">Fixes</a><a href="/setup">Setup</a>{% if role == "admin" %}<a href="/users">Users</a><a href="/audit">Audit</a>{% endif %}<span class="sp"></span><span class="mut">{{ user }} ({{ role }})</span>
+{% if user %}<nav><b>InfraShield</b><a href="/">Dashboard</a>{% if role == "admin" %}<a href="/hosts/new">Add host</a><a href="/clusters/new">Add Kubernetes</a>{% endif %}<a href="/scans">Scans</a><a href="/plans">Fixes</a><a href="/setup">Setup</a>{% if role == "admin" %}<a href="/users">Users</a><a href="/audit">Audit</a>{% endif %}<span class="sp"></span><span class="mut">{{ user }} ({{ role }})</span>
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Sign out</button></form></nav>{% endif %}
 <main>{% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}{% block body %}{% endblock %}</main></body></html>

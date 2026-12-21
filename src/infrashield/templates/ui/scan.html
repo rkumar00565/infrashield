@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}<h1>Scan #{{ sc.id }} <span class="mut">{{ sc.started_at }}</span></h1>
 <div class="row"><a class="btn sec" href="/scans/{{ sc.id }}/report.html">HTML report</a><a class="btn sec" href="/scans/{{ sc.id }}/report.pdf">PDF</a><a class="btn sec" href="/scans/{{ sc.id }}/findings.csv">CSV</a>
 {% if prev %}<a class="btn sec" href="/compare?a={{ prev }}&b={{ sc.id }}">Compare with #{{ prev }}</a>{% endif %}
-<a class="btn" href="/scans/{{ sc.id }}/fix">Fix vulnerabilities…</a></div>
+{% if role == "admin" %}<a class="btn" href="/scans/{{ sc.id }}/fix">Fix vulnerabilities…</a>{% endif %}</div>
 {% for h in hosts if not h.reachable %}<div class="flash err">{{ h.asset_id }} unreachable: {{ h.detail }}</div>{% endfor %}
 <p class="mut">Show: <a href="?status=FAIL">failing</a> · <a href="?status=ERROR">errors</a> · <a href="?status=NOT_TESTED">not tested</a> · <a href="?status=ALL">all</a> — {{ total }} shown{% if total > 1000 %} (first 1000){% endif %}</p>
 <table><tr><th>Sev</th><th>Host</th><th>Rule</th><th>Title</th><th>Actual</th><th>Auto-fix</th></tr>

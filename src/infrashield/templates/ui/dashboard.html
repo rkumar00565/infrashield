@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<div class="row"><h1 style="flex:1">Dashboard</h1><a class="btn" href="/hosts/new">+ Add host</a><a class="btn sec" href="/clusters/new">+ Add Kubernetes</a></div>
-{% if not keys_ready %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first</a>.</div>{% endif %}
+<div class="row"><h1 style="flex:1">Dashboard</h1>{% if role == "admin" %}<a class="btn" href="/hosts/new">+ Add host</a><a class="btn sec" href="/clusters/new">+ Add Kubernetes</a>{% endif %}</div>
+{% if not keys_ready and role == "admin" %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first</a>.</div>{% endif %}
 {% if not rows %}<div class="card">Nothing here yet. Add your first host: it takes about two minutes.</div>{% else %}
 <table><tr><th>Name</th><th>Type</th><th>Address</th><th>Env / groups</th><th>Status</th><th></th></tr>
 {% for r in rows %}<tr><td>{% if r.kind == 'host' %}<a href="/hosts/{{ r.id }}">{{ r.id }}</a>{% else %}{{ r.id }}{% endif %}</td><td>{{ r.kind }}</td><td>{{ r.address }}</td>
