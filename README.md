@@ -2,7 +2,52 @@
 
 Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 178 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 78 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation and the web UI are **not built yet**.
+> **Status:** 164 automated tests pass. It has been run for real against one Linux server and one k3s cluster (scans, reports, the web UI, the one-command setup, and a Kubernetes fix). **Not yet tested on a real server:** applying *host* fixes (they are tested in a sandbox and against a fake SSH server only).
+
+## Start here (plain-language guide, about 10 minutes)
+
+**What InfraShield does.** It looks at your servers and Kubernetes clusters, tells you what is unsafe (for example "root can log in with a password"), and can fix some of it safely. It only *reads* until you approve a fix.
+
+**What you need**
+- One computer to run InfraShield (a laptop is fine) with [uv](https://docs.astral.sh/uv/) installed.
+- Admin (root / `sudo`) access on each server you want to check, just once, for the setup.
+- For Kubernetes: the machine you run the setup on must be the control-plane (master) node.
+
+**Steps**
+1. **Install and start InfraShield** on your computer:
+   ```bash
+   git clone git@github.com:rkumar00565/infrashield.git && cd infrashield
+   uv venv && uv pip install -e ".[dev]"
+   uv run infrashield ui add-user alice      # prints your sign-in token: copy it, it is shown once
+   uv run infrashield ui add-user bob        # a second admin (fixes need two different people)
+   uv run infrashield ui serve               # open http://127.0.0.1:8800
+   ```
+2. **Sign in** with the token. Open **SSH keys** and press the button to create the keys InfraShield uses instead of passwords.
+3. **Connect a server the easy way:** open **One-command setup**, type the web address the server will use to reach InfraShield (it must start with `https://`; for a test on the same machine, `http://localhost:8800` is allowed) and press *Generate*. Copy the script to the server and run:
+   ```bash
+   sh infrashield-setup.sh detect     # only shows what it found, changes nothing
+   sudo sh infrashield-setup.sh       # asks first, then connects the server
+   ```
+   It works out by itself whether the machine is a plain Linux server or also a Kubernetes master, and connects both.
+   *If the server cannot reach InfraShield* (a firewall, for example): run it as `sudo INFRASHIELD_BUNDLE=/tmp/bundle.json sh infrashield-setup.sh -y`, copy `/tmp/bundle.json` to a machine that can reach InfraShield and send it as shown in section 10c.
+4. **Scan.** Open **Manage hosts** or **Manage Kubernetes** and press *Scan*. The page refreshes by itself.
+5. **Read the results.** Start with *critical* and *high*. The **Overview** page shows the whole picture.
+6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. One admin requests, a different admin approves, then it is applied. Everything can be undone or is rolled back if a check fails.
+
+**Words used in the app**
+| Word | Meaning |
+|---|---|
+| Host | A Linux server |
+| Cluster / control plane | A Kubernetes system / the master node that runs it |
+| Scan | A read-only check; changes nothing |
+| Finding | Something that failed a check |
+| Severity | How serious: critical, high, medium, low |
+| Host key / pinning | The server's identity card. InfraShield remembers it so nobody can pretend to be your server |
+| Token | A secret code that proves who you are. Shown once, so copy it |
+| Read-only kubeconfig | A key file that lets InfraShield look at a cluster but not change it |
+| Four-eyes | The person who asks for a fix cannot be the person who approves it |
+
+**Something went wrong?** See *Help & guide → Troubleshooting* inside the app.
 
 ## Where things run
 
@@ -21,7 +66,8 @@ uv run infrashield ui serve                     # http://127.0.0.1:8800
 ```
 In the browser: sign in with the token, then
 1. **Setup**: one click creates the SSH keys (assessment key + separate fix key).
-2. **Add host**: address and name (or paste many). The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
+1b. **One-command setup**: generates a script that, run on a server, detects Linux and Kubernetes and connects both (section 10c). Or use the manual steps below.
+2. **Manage hosts / Manage Kubernetes**: each has its own guide, status table and Scan / Results / Fix buttons. **Add host**: address and name (or paste many). The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
 3. **Add Kubernetes**: download the read-only RBAC manifest, upload a kubeconfig (stored 0600; exec plugins and insecure TLS are rejected).
 4. **Scan** from the dashboard (everything, a group, or one host/cluster); results, HTML/PDF/CSV, and "compare with previous scan" are one click.
 5. **Fix vulnerabilities**: preview the automatic fixes, create a plan, a *different* admin approves it, then apply (maintenance window, canary host, type the plan hash to confirm, dry-run option) with automatic rollback. Rollback is also a button. Hosts and clusters can be deleted from their page or the dashboard (type the name to confirm; history is kept; a host in an open fix plan cannot be deleted).
@@ -37,7 +83,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 140 passed
+uv run pytest            # expect: 164 passed
 uv run infrashield --help
 ```
 
@@ -251,6 +297,46 @@ How it works: 51 rules have a fix (27 sysctl, 12 sshd options, 12 file permissio
 
 Limits: not auto-fixed: PermitRootLogin, PasswordAuthentication, forwarding, firewall, packages, accounts, Kubernetes, glob SSH host-key perms. Approval identity is the local OS user (audit, not strong authentication). The helper has been tested only in a sandbox with stubbed commands, never on a real Linux host.
 
+## 10b. Kubernetes fixes (safe by design)
+
+Open **Fix…** next to a cluster in the web UI (`/clusters/<id>/fix`). Each finding is analysed against the live cluster and
+given a verdict: **safe** (nothing running depends on it), **needs your OK** (could affect an app; risk explained) or
+**blocked** (likely to break something; never applied, a suggestion is shown). Implemented fixes: Pod Security labels,
+default ServiceAccount token auto-mount, removal of anonymous bindings, `allowPrivilegeEscalation=false` on Deployments,
+StatefulSets and DaemonSets. Everything else (NetworkPolicy, privileged pods, host namespaces, RBAC wildcards, upgrades ...)
+is advice only.
+
+Request modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
+fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
+(API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
+undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
+stays read-only. Four-eyes applies: an admin *requests* the fixes, a **different admin approves** (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
+
+## 10c. One-command setup (enrollment)
+
+In the web UI open **One-command setup** (`/enroll`), enter the address by which the target can reach InfraShield (https; plain
+http only for localhost) and generate a script. Run it as root on the server:
+
+```bash
+sh infrashield-setup.sh detect    # shows what it found, changes nothing
+sudo sh infrashield-setup.sh      # shows the plan, asks, then does it (-y to skip the question)
+```
+
+It detects a Linux host and, if present, a k3s / RKE2 / kubeadm control plane. It installs the read-only SSH access (same as the
+onboarding script), creates the read-only Kubernetes service account with a time-limited token (30 days; set
+`INFRASHIELD_K8S_TOKEN_HOURS`), and registers the host and cluster through `POST /api/enroll`.
+
+Security: the token is one-time, expires (default 60 min), is stored only as a hash and is shown once. The server connects back to
+the address and only pins a host key that the host itself reported; a mismatch refuses the enrollment and keeps the token. If the
+server cannot reach the host, the reported key is pinned and flagged unverified. Bad tokens are throttled and audited. The script
+sends no passwords and creates no remediation (write) access. Behind a reverse proxy start the UI with `--allow-host your.domain`.
+Set `INFRASHIELD_ADDRESS` when the auto-detected address is not the one InfraShield should use, `INFRASHIELD_CACERT` for a private CA.
+
+Offline enrollment: if the target cannot reach InfraShield (for example `AllowTcpForwarding no` blocks tunnels and there is no route),
+run the script with `INFRASHIELD_BUNDLE=/tmp/bundle.json`. It does everything except the HTTP call and writes the data to that
+file (mode 0600, holds the read-only Kubernetes token). Copy it to a machine that can reach InfraShield and submit it with the
+script's one-time token: `curl -H 'Authorization: Bearer <token>' --data-binary @bundle.json https://shield/api/enroll`; then delete the file.
+
 ## Typical first run, end to end
 
 ```bash
@@ -307,43 +393,3 @@ src/infrashield/
   compare.py        scan comparison
 tests/              129 tests
 ```
-
-## 10b. Kubernetes fixes (safe by design)
-
-Open **Fix…** next to a cluster in the web UI (`/clusters/<id>/fix`). Each finding is analysed against the live cluster and
-given a verdict: **safe** (nothing running depends on it), **needs your OK** (could affect an app; risk explained) or
-**blocked** (likely to break something; never applied, a suggestion is shown). Implemented fixes: Pod Security labels,
-default ServiceAccount token auto-mount, removal of anonymous bindings, `allowPrivilegeEscalation=false` on Deployments,
-StatefulSets and DaemonSets. Everything else (NetworkPolicy, privileged pods, host namespaces, RBAC wildcards, upgrades ...)
-is advice only.
-
-Request modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
-fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
-(API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
-undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
-stays read-only. Four-eyes applies: an admin *requests* the fixes, a **different admin approves** (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
-
-## 10c. One-command setup (enrollment)
-
-In the web UI open **One-command setup** (`/enroll`), enter the address by which the target can reach InfraShield (https; plain
-http only for localhost) and generate a script. Run it as root on the server:
-
-```bash
-sh infrashield-setup.sh detect    # shows what it found, changes nothing
-sudo sh infrashield-setup.sh      # shows the plan, asks, then does it (-y to skip the question)
-```
-
-It detects a Linux host and, if present, a k3s / RKE2 / kubeadm control plane. It installs the read-only SSH access (same as the
-onboarding script), creates the read-only Kubernetes service account with a time-limited token (30 days; set
-`INFRASHIELD_K8S_TOKEN_HOURS`), and registers the host and cluster through `POST /api/enroll`.
-
-Security: the token is one-time, expires (default 60 min), is stored only as a hash and is shown once. The server connects back to
-the address and only pins a host key that the host itself reported; a mismatch refuses the enrollment and keeps the token. If the
-server cannot reach the host, the reported key is pinned and flagged unverified. Bad tokens are throttled and audited. The script
-sends no passwords and creates no remediation (write) access. Behind a reverse proxy start the UI with `--allow-host your.domain`.
-Set `INFRASHIELD_ADDRESS` when the auto-detected address is not the one InfraShield should use, `INFRASHIELD_CACERT` for a private CA.
-
-Offline enrollment: if the target cannot reach InfraShield (for example `AllowTcpForwarding no` blocks tunnels and there is no route),
-run the script with `INFRASHIELD_BUNDLE=/tmp/bundle.json`. It does everything except the HTTP call and writes the data to that
-file (mode 0600, holds the read-only Kubernetes token). Copy it to a machine that can reach InfraShield and submit it with the
-script's one-time token: `curl -H 'Authorization: Bearer <token>' --data-binary @bundle.json https://shield/api/enroll`; then delete the file.

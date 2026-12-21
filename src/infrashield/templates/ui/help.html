@@ -1,16 +1,30 @@
 {% extends "base.html" %}{% block title %} · Help{% endblock %}{% block body %}
 <h1>Help &amp; guide</h1>
 <p class="lead">InfraShield checks your Linux servers, web servers and Kubernetes clusters against security best practice, then helps you fix what it finds. Everything is read-only until you explicitly approve a fix.</p>
-<div class="toc"><a href="#start">Quick start</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#k8sfix">Kubernetes fixes</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
+<div class="toc"><a href="#start">Quick start</a><a href="#words">Words</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#k8sfix">Kubernetes fixes</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
 
-<div class="card" id="start"><h2>Quick start (about 5 minutes)</h2>
+<div class="card" id="start"><h2>Quick start (about 10 minutes)</h2>
+<p class="mut">InfraShield looks at your servers and Kubernetes clusters, tells you what is unsafe, and can fix some of it safely. It only <b>reads</b> until you approve a fix.</p>
+<h3 style="font-size:14px;margin:14px 0 6px">Easiest way: one command</h3>
 <div class="steps">
-<div class="tip">Fastest way: open <a href="/enroll">One-command setup</a>, generate a script, run it on the server. It detects a Linux host and a Kubernetes control plane and connects itself. The steps below are the manual way.</div>
-<div class="step"><div><b>Create SSH keys.</b> <a href="/setup">SSH keys</a> generates the key pair InfraShield uses. Copy the public key; the page also gives a one-command script to run on each server.</div></div><br>
-<div class="step"><div><b>Prepare the server.</b> Run the onboarding script on the target as an admin. It creates a read-only <code>infrashield</code> account that can only run a short list of fixed, root-owned read-only helpers.</div></div><br>
-<div class="step"><div><b>Add the host.</b> <a href="/hosts/new">Add host</a>, then fetch and verify the host key fingerprint (this stops someone impersonating the server). For Kubernetes use <a href="/clusters/new">Add Kubernetes</a> and upload a read-only kubeconfig.</div></div><br>
-<div class="step"><div><b>Scan.</b> Press <i>Scan</i> on the <a href="/">Overview</a>. Progress refreshes automatically.</div></div><br>
-<div class="step"><div><b>Read results, then fix.</b> Open the scan, start with critical and high, tick findings marked auto-fix and preview a plan.</div></div></div></div>
+<div class="step"><div><b>Create the keys.</b> Open <a href="/setup">SSH keys</a> and press the button. These keys replace passwords. InfraShield never asks for or stores a password.</div></div><br>
+<div class="step"><div><b>Make the setup script.</b> Open <a href="/enroll">One-command setup</a>. Keep the address as it is for a test on this computer, or type the web address your server can use to reach InfraShield (it must start with <code>https://</code>). Press <i>Generate</i> and copy the text.</div></div><br>
+<div class="step"><div><b>Run it on the server.</b> Save the text on the server as <code>infrashield-setup.sh</code>. First run <code>sh infrashield-setup.sh detect</code> to see what it finds (changes nothing). Then run <code>sudo sh infrashield-setup.sh</code>. It asks before it does anything. It works out by itself whether the machine is a plain Linux server or also a Kubernetes master, and connects both.</div></div><br>
+<div class="step"><div><b>Scan.</b> Open <a href="/hosts">Manage hosts</a> or <a href="/clusters">Manage Kubernetes</a> and press <i>Scan</i>. The page refreshes by itself.</div></div><br>
+<div class="step"><div><b>Read the results, then fix.</b> Start with <i>critical</i> and <i>high</i>. Press <i>Fix</i> to see what InfraShield would change. A second admin must approve it before anything happens.</div></div></div>
+<div class="tip"><b>The server cannot reach InfraShield?</b> (for example a firewall.) Run the script with <code>INFRASHIELD_BUNDLE=/tmp/bundle.json</code> in front. It then saves its data to that file instead of sending it. Copy the file to a computer that can reach InfraShield and ask whoever runs InfraShield to submit it (see the README, section 10c). Delete the file afterwards.</div>
+<h3 style="font-size:14px;margin:14px 0 6px">Step by step, by hand</h3>
+<p class="mut" style="margin-top:0">Use this if you prefer to do each part yourself: <a href="/hosts/new">Add host</a> (then follow the numbered steps on the host page: download the onboarding script, run it on the server, confirm the server's identity, test the connection) and <a href="/clusters/new">Add Kubernetes</a> (upload a read-only key file for the cluster).</p></div>
+
+<div class="card" id="words"><h2>Words used in InfraShield</h2><dl class="gl">
+<dt>Host</dt><dd>A Linux server.</dd>
+<dt>Cluster, control plane</dt><dd>A Kubernetes system, and the master machine that runs it.</dd>
+<dt>Scan</dt><dd>A read-only check. It changes nothing.</dd>
+<dt>Finding</dt><dd>Something that failed a check, with how serious it is.</dd>
+<dt>Host key, pinning</dt><dd>The server's identity card. InfraShield remembers it so nobody can pretend to be your server. If it changes, InfraShield stops and asks you.</dd>
+<dt>Token</dt><dd>A secret code that proves who you are. It is shown once, so copy it. Treat it like a password.</dd>
+<dt>Read-only kubeconfig</dt><dd>A key file that lets InfraShield look at a cluster but not change it.</dd>
+<dt>Four-eyes</dt><dd>The person who asks for a fix cannot be the person who approves it.</dd></dl></div>
 
 <div class="card" id="pages"><h2>What each page does</h2><dl class="gl">
 <dt>One-command setup</dt><dd>Generates a script to run on a server. It detects Linux and Kubernetes, creates read-only access and registers itself. Admins only.</dd>
@@ -51,6 +65,10 @@
 <dt>"Unreachable"</dt><dd>Use <i>Test connection</i> on the host page. Common causes: firewall, wrong user or port, public key not installed.</dd>
 <dt>"Host key changed"</dt><dd>The server's identity differs from the pinned one. Investigate before re-pinning: it can be a reinstall, or an attack.</dd>
 <dt>Many NOT TESTED results</dt><dd>The read-only helpers are missing. Re-run the onboarding script on that host.</dd>
+<dt>The setup script says it cannot reach InfraShield</dt><dd>The server needs to open the https address you typed. Check the address, firewall and that InfraShield is running. Or use the "server cannot reach InfraShield" tip under Quick start.</dd>
+<dt>"This enrollment token was already used or has expired"</dt><dd>Setup scripts work once and expire (default 60 minutes). Generate a new one on the <a href="/enroll">One-command setup</a> page.</dd>
+<dt>Kubernetes scan says "certificate" or "name" error</dt><dd>The cluster's certificate does not include the address InfraShield uses. Add <code>--tls-san ADDRESS</code> to the cluster's server settings, or re-run setup with <code>INFRASHIELD_ADDRESS</code> set to a name the certificate covers.</dd>
+<dt>Kubernetes scan stops working after about a month</dt><dd>The read-only Kubernetes token expires (30 days by default). Run the setup script again on the control-plane machine to renew it.</dd>
 <dt>Signed out unexpectedly</dt><dd>Sessions are short-lived. Sign in again with your token; lost tokens can be reset by an admin.</dd>
 <dt>Forgot admin token</dt><dd>On the server running InfraShield, use the CLI <code>infrashield ui add-user NAME --role admin</code> command (re-running it for an existing name issues a new token).</dd></dl></div>
 

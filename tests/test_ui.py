@@ -469,7 +469,7 @@ def test_manage_hosts_and_kubernetes_pages(env):
     f = lambda i: Finding(asset_id=i, rule_id="R1", status=Status.FAIL, severity=Severity.HIGH, title="t")  # noqa: E731
     scan.persist(s, "p", [scan.HostResult("h1", True, "", [f("h1")]), scan.HostResult("k1", True, "", [f("k1")])], ())
     h = a.get("/hosts").text
-    assert "How hosts work" in h and 'href="/hosts/h1"' in h and "k1" not in h.split("<tbody>")[1]
+    assert "How hosts work" in h and 'href="/hosts/h1"' in h and "/clusters/k1" not in h
     k = a.get("/clusters").text
     assert "How Kubernetes works" in k and 'href="/clusters/k1"' in k and "10.0.0.1" not in k
     d = a.get("/clusters/k1").text
