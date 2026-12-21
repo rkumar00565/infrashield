@@ -23,7 +23,11 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
     except Exception as e:  # noqa: BLE001 - unreachable hosts are recorded, never marked compliant
         return HostResult(asset.id, False, f"{type(e).__name__}: {e}")
     try:
-        facts = await collectors.collect(conn, engine.needed_collectors(rules))
+        facts = await collectors.collect(conn, ["roles"])  # detect services first
+        roles = engine.roles_from(facts)
+        active = [r for r in rules if engine.applicable(r, roles) is True]
+        wanted = [n for n in engine.needed_collectors(active) if n not in facts]
+        facts.update(await collectors.collect(conn, wanted))
         found = engine.evaluate(asset, facts, rules)
         for tool in tools:
             found += await adapters.run_adapter(conn, asset, tool)

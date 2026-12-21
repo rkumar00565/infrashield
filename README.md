@@ -1,8 +1,8 @@
 # InfraShield
 
-Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 101 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
+Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 124 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 43 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes and NGINX/HAProxy assessment, and the web UI are **not built yet**.
+> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 54 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes and NGINX/HAProxy assessment, and the web UI are **not built yet**.
 
 ## Where things run
 
@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 43 passed
+uv run pytest            # expect: 54 passed
 uv run infrashield --help
 ```
 
@@ -62,8 +62,8 @@ sh onboard.sh revoke      # remove all access again
 `install` does exactly this, and nothing else:
 1. Creates user `infrashield` with a locked password (key login only).
 2. Authorises your public key with port/X11/agent forwarding and PTY disabled (and `from=` if you gave `--source`).
-3. Installs four fixed root-owned helpers in `/usr/local/libexec/infrashield/`: `sshd-config`, `empty-passwords`, `run-lynis`, `run-trivy`.
-4. Adds `/etc/sudoers.d/infrashield` allowing sudo for **only those four helpers, with no arguments**. It is checked with `visudo -cf` before installing.
+3. Installs six fixed root-owned helpers in `/usr/local/libexec/infrashield/`: `sshd-config`, `empty-passwords`, `run-lynis`, `run-trivy`, `nginx-config` (`nginx -T`) and `haproxy-config` (prints `/etc/haproxy/haproxy.cfg` and `conf.d/*.cfg`).
+4. Adds `/etc/sudoers.d/infrashield` allowing sudo for **only those six helpers, with no arguments**. It is checked with `visudo -cf` before installing.
 5. Prints the server's SSH host key fingerprints. **Ask the client to send these to you** (use a channel other than the SSH connection itself).
 
 It does not change `sshd_config`, open ports, or install scanners.
@@ -143,7 +143,7 @@ uv run infrashield scan --group production --tools lynis,trivy
 ```bash
 uv run infrashield findings --scan 1                 # FAIL findings, worst first
 uv run infrashield findings --scan 1 --status ERROR  # or NOT_TESTED, PASS, ...
-uv run infrashield rules                             # list all 101 rules
+uv run infrashield rules                             # list all 124 rules
 ```
 
 ## 8. Report
@@ -174,9 +174,11 @@ uv run infrashield scan --group production --tools lynis,trivy
 uv run infrashield report --scan 1 --out report.html
 ```
 
-## What it checks (101 rules)
+## What it checks (124 rules)
 
 SSH daemon settings and crypto, network sysctl hardening, exposed risky ports, kernel hardening, file permissions (shadow, sudoers, SSH host keys, cron, Docker socket), world-writable/unowned/unexpected-SUID files, account hygiene (UID 0, empty/duplicate/legacy entries, login.defs, PAM quality and lockout), services (time sync, auditd, firewall, logging, AppArmor/SELinux, auto-updates), mount options, pending security updates, reboot pending, and OS end-of-support.
+
+**NGINX (12 rules) and HAProxy (11 rules)** run only on hosts where the service is detected (`nginx` / `haproxy` found on the host); on other hosts they show as not applicable and are hidden from the report's host tables and left out of the coverage percentage. NGINX checks read the effective config (`nginx -T`): version disclosure, deprecated TLS protocols, directory listing, HSTS and security headers, rate/connection limits, worker user, keep-alive, session tickets, config file permissions. HAProxy checks read `haproxy.cfg`: chroot, non-root user, minimum TLS version, unauthenticated or default-credential stats page, logging, timeouts, maxconn, HSTS, DH parameter size, file permissions, HTTP-to-HTTPS redirect. Limits: header rules look for the directive anywhere in the config and do not model NGINX `add_header` inheritance or per-frontend HAProxy scoping; HAProxy is read from the default path only; TLS cipher and certificate checks are left to testssl.sh (not integrated yet). Re-run `onboard script` and have clients re-run `onboard.sh install` to get the two new helpers; without them these rules report `ERROR`, not a pass.
 
 Rule results: `PASS`, `FAIL`, `ERROR` (collection failed), `NOT_APPLICABLE`, `NOT_TESTED` (no evidence). Anything not `PASS` or `FAIL` is unknown, not compliant.
 
@@ -194,7 +196,7 @@ Known noise: IP forwarding and kubelet/etcd port rules fire on legitimate Kubern
 
 ## Not built yet
 
-Hardening/remediation engine, Kubernetes and NGINX/HAProxy assessment, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
+Hardening/remediation engine, Kubernetes assessment, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
 
 ## Project layout
 
@@ -207,5 +209,5 @@ src/infrashield/
   report.py + templates/   HTML report  onboarding.py  client script + k8s RBAC
   store.py          SQLite              redact.py      secret redaction
   compare.py        scan comparison
-tests/              43 tests
+tests/              54 tests
 ```

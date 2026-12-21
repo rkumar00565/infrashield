@@ -5,6 +5,7 @@ from infrashield.models import Asset, Status
 ASSET = Asset(id="t", host="1.2.3.4")
 
 GOOD = {
+    "roles": "",
     "sshd_config": "permitrootlogin no\npasswordauthentication no\npermitemptypasswords no\nmaxauthtries 3\nx11forwarding no\nlogingracetime 30\n"
                    "ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com\nmacs hmac-sha2-256-etm@openssh.com\n"
                    "kexalgorithms curve25519-sha256,sntrup761x25519-sha512\nclientaliveinterval 300\nclientalivecountmax 3\n"
@@ -87,7 +88,7 @@ def test_rules_load():
 
 def test_known_good_has_no_failures():
     out = engine.evaluate(ASSET, facts(GOOD), engine.load_rules())
-    assert [f.rule_id for f in out if f.status != Status.PASS] == []
+    assert [f.rule_id for f in out if f.status not in (Status.PASS, Status.NOT_APPLICABLE)] == []
 
 
 def test_known_bad_fails_expected_rules():

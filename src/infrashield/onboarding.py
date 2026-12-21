@@ -16,6 +16,13 @@ HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
     "run-lynis": "exec lynis audit system --quick --quiet --no-colors --logfile /dev/null --report-file /dev/stdout",
+    "nginx-config": 'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\nexec nginx -T 2>/dev/null',
+    "haproxy-config": (
+        "cat /etc/haproxy/haproxy.cfg\n"
+        "for f in /etc/haproxy/conf.d/*.cfg; do\n"
+        '  if [ -f "$f" ]; then cat "$f"; fi\n'
+        "done"
+    ),
     "run-trivy": "exec trivy rootfs --quiet --format json --scanners vuln --severity CRITICAL,HIGH,MEDIUM /",
 }
 

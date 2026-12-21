@@ -1,0 +1,56 @@
+# NGINX and HAProxy rules. Applied only when the service is detected on the host.
+# YAML 1.1: ALWAYS quote on/off/yes/no values ('off', not off).
+# Limits: header checks look for the directive anywhere in the effective config; they do not
+# model NGINX add_header inheritance or HAProxy per-frontend scoping.
+rules:
+  - {id: NGX-001, title: NGINX version disclosed (server_tokens not off), category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: server_tokens, allowed: ['off'], if_absent: fail}, reversibility: reversible}
+  - {id: NGX-002, title: NGINX allows deprecated TLS/SSL protocols, category: nginx, severity: high, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: ssl_protocols, forbidden_args: [sslv2, sslv3, tlsv1, tlsv1.1], requires: {name: ssl_certificate}, if_absent: not_tested},
+     reversibility: reversible}
+  - {id: NGX-003, title: NGINX directory listing enabled, category: nginx, severity: medium, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: autoindex, allowed: ['off'], if_absent: pass}, reversibility: reversible}
+  - {id: NGX-004, title: NGINX HSTS header not configured, category: nginx, severity: medium, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: add_header, match: {index: 0, values: [strict-transport-security]}, requires: {name: ssl_certificate}, if_absent: fail},
+     reversibility: reversible}
+  - {id: NGX-005, title: NGINX X-Content-Type-Options header not configured, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: add_header, match: {index: 0, values: [x-content-type-options]}, if_absent: fail}, reversibility: reversible}
+  - {id: NGX-006, title: NGINX has no X-Frame-Options or Content-Security-Policy header, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: add_header, match: {index: 0, values: [x-frame-options, content-security-policy]}, if_absent: fail}, reversibility: reversible}
+  - {id: NGX-007, title: NGINX has no request rate limiting zone, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: limit_req_zone, if_absent: fail}, reversibility: manual}
+  - {id: NGX-008, title: NGINX worker processes run as root, category: nginx, severity: high, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: user, forbidden_args: [root], if_absent: pass}, reversibility: reversible}
+  - {id: NGX-009, title: NGINX keepalive timeout too long, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: keepalive_timeout, arg_index: 0, duration: true, max: 75, if_absent: pass}, reversibility: reversible}
+  - {id: NGX-010, title: NGINX main configuration file permissions too open, category: nginx, severity: low, applies_to: {service: nginx},
+     check: file_mode, expected: {path: /etc/nginx/nginx.conf, max_mode: '644', owner: root}, reversibility: reversible}
+  - {id: NGX-011, title: NGINX TLS session tickets enabled, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: ssl_session_tickets, allowed: ['off'], requires: {name: ssl_certificate}, if_absent: fail}, reversibility: reversible}
+  - {id: NGX-012, title: NGINX has no connection limiting zone, category: nginx, severity: low, applies_to: {service: nginx},
+     check: nginx_directive, expected: {name: limit_conn_zone, if_absent: fail}, reversibility: manual}
+
+  - {id: HAP-001, title: HAProxy not chrooted, category: haproxy, severity: low, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {name: chroot, sections: [global], if_absent: fail}, reversibility: reversible}
+  - {id: HAP-002, title: HAProxy runs as root (no user or uid set), category: haproxy, severity: medium, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {names: [user, uid], sections: [global], forbidden_args: [root], if_absent: fail}, reversibility: reversible}
+  - {id: HAP-003, title: HAProxy may accept TLS older than 1.2, category: haproxy, severity: high, applies_to: {service: haproxy},
+     check: haproxy_min_tls, expected: {}, reversibility: reversible}
+  - {id: HAP-004, title: HAProxy stats page unauthenticated or using default credentials, category: haproxy, severity: high, applies_to: {service: haproxy},
+     check: haproxy_stats_protected, expected: {}, reversibility: reversible}
+  - {id: HAP-005, title: HAProxy logging not configured, category: haproxy, severity: low, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {name: log, sections: [global, defaults], if_absent: fail}, reversibility: reversible}
+  - {id: HAP-006, title: HAProxy client, server or connect timeout missing, category: haproxy, severity: medium, applies_to: {service: haproxy},
+     check: haproxy_timeouts, expected: {}, reversibility: reversible}
+  - {id: HAP-007, title: HAProxy global maxconn not set, category: haproxy, severity: low, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {name: maxconn, sections: [global], if_absent: fail}, reversibility: reversible}
+  - {id: HAP-008, title: HAProxy sets no HSTS header on TLS traffic, category: haproxy, severity: medium, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {name: http-response, match: {index: 1, values: [strict-transport-security]}, requires: {name: bind, arg_equals: ssl}, if_absent: fail},
+     reversibility: reversible}
+  - {id: HAP-009, title: HAProxy DH parameter size below 2048 bits, category: haproxy, severity: medium, applies_to: {service: haproxy},
+     check: haproxy_directive, expected: {name: tune.ssl.default-dh-param, sections: [global], arg_index: 0, min: 2048, requires: {name: bind, arg_equals: ssl}, if_absent: not_tested},
+     reversibility: reversible}
+  - {id: HAP-010, title: HAProxy configuration file permissions too open, category: haproxy, severity: medium, applies_to: {service: haproxy},
+     check: file_mode, expected: {path: /etc/haproxy/haproxy.cfg, max_mode: '640', owner: root}, reversibility: reversible}
+  - {id: HAP-011, title: HAProxy serves port 80 without HTTPS redirect, category: haproxy, severity: low, applies_to: {service: haproxy},
+     check: haproxy_http_redirect, expected: {}, reversibility: reversible}

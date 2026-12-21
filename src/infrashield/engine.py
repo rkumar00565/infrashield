@@ -13,6 +13,7 @@ import yaml
 from .collectors import COLLECTORS, Facts
 from .models import Asset, Finding, Rule, Severity, Status
 from .redact import redact
+from .webparse import Directive, parse_haproxy, parse_nginx
 
 
 @dataclass
@@ -52,6 +53,22 @@ def _norm(v) -> str:
 
 def _err(reason: str) -> Outcome:
     return Outcome(Status.ERROR, actual=reason)
+
+
+def roles_from(facts: Facts) -> set[str] | None:
+    """Detected services, or None if detection itself failed."""
+    f = facts.get("roles")
+    if f is None or not f.ok:
+        return None
+    return {l.strip() for l in f.stdout.splitlines() if l.strip()}
+
+
+def applicable(rule: Rule, roles: set[str] | None) -> bool | None:
+    """True/False, or None when applicability cannot be determined."""
+    svc = rule.applies_to.get("service")
+    if not svc:
+        return True
+    return None if roles is None else svc in roles
 
 
 # ---- generic checks -------------------------------------------------------
@@ -282,6 +299,166 @@ def security_updates_pending(facts: Facts, exp: dict) -> Outcome:
     return Outcome(Status.FAIL if n > exp.get("max", 0) else Status.PASS, actual=f"{n} pending security updates")
 
 
+# ---- web server checks ----------------------------------------------------
+
+def _seconds(tok: str) -> int | None:
+    m = re.fullmatch(r"(\d+)(s|m|h|d)?", tok)
+    if not m:
+        return None
+    return int(m.group(1)) * {None: 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+_ABSENT = {"pass": Status.PASS, "fail": Status.FAIL, "not_tested": Status.NOT_TESTED}
+
+
+def _directive_check(dirs: list[Directive], exp: dict) -> Outcome:
+    names = [n.lower() for n in ([exp["name"]] if "name" in exp else exp["names"])]
+    secs = exp.get("sections")
+    if "requires" in exp:
+        rq = exp["requires"]
+        have = [d for d in dirs if d.name == rq["name"].lower()
+                and (not rq.get("arg_equals") or rq["arg_equals"].lower() in [a.lower() for a in d.args])]
+        if not have:
+            return Outcome(Status.NOT_APPLICABLE, actual=f"precondition not present ({rq['name']})")
+    occ = [d for d in dirs if d.name in names and (secs is None or (d.ctx and d.ctx[0] in secs))]
+    if "match" in exp:
+        idx, vals = exp["match"].get("index", 0), [str(v).lower() for v in exp["match"]["values"]]
+        occ = [d for d in occ if len(d.args) > idx and d.args[idx].lower() in vals]
+    if not occ:
+        return Outcome(_ABSENT[exp.get("if_absent", "fail")], actual="not configured")
+    forbidden = {str(x).lower() for x in exp.get("forbidden_args", [])}
+    compares = any(k in exp for k in ("allowed", "max", "min", "not_contains"))
+    bad = []
+    for d in occ:
+        args = [a.lower() for a in d.args]
+        if forbidden & set(args):
+            bad.append(d)
+            continue
+        if compares:
+            idx = exp.get("arg_index")
+            val = (args[idx] if len(args) > idx else "") if idx is not None else " ".join(args)
+            if exp.get("duration"):
+                sec = _seconds(val)
+                if sec is None:
+                    return Outcome(Status.NOT_TESTED, actual=f"cannot interpret value '{val}'", evidence=d.text())
+                val = str(sec)
+            if not _compare(val, exp):
+                bad.append(d)
+    shown = bad or occ
+    return Outcome(Status.FAIL if bad else Status.PASS,
+                   actual=shown[0].text()[:200], evidence="\n".join(x.text() for x in shown[:10]))
+
+
+@check("nginx_directive", ["nginx_config"])
+def nginx_directive(facts: Facts, exp: dict) -> Outcome:
+    return _directive_check(parse_nginx(facts["nginx_config"].stdout), exp)
+
+
+@check("haproxy_directive", ["haproxy_config"])
+def haproxy_directive(facts: Facts, exp: dict) -> Outcome:
+    return _directive_check(parse_haproxy(facts["haproxy_config"].stdout), exp)
+
+
+def _ssl_binds(dirs: list[Directive]) -> list[Directive]:
+    return [d for d in dirs if d.name == "bind" and "ssl" in [a.lower() for a in d.args]]
+
+
+@check("haproxy_min_tls", ["haproxy_config"])
+def haproxy_min_tls(facts: Facts, exp: dict) -> Outcome:
+    dirs = parse_haproxy(facts["haproxy_config"].stdout)
+    binds = _ssl_binds(dirs)
+    if not binds:
+        return Outcome(Status.NOT_APPLICABLE, actual="no TLS bind lines")
+    defaults: list[str] = []
+    for d in dirs:
+        if d.name == "ssl-default-bind-options":
+            defaults += [a.lower() for a in d.args]
+
+    def strong(tokens: list[str]) -> bool:
+        for i, t in enumerate(tokens):
+            if t == "ssl-min-ver" and i + 1 < len(tokens) and tokens[i + 1] in ("tlsv1.2", "tlsv1.3"):
+                return True
+        return {"no-sslv3", "no-tlsv10", "no-tlsv11"} <= set(tokens) or bool({"force-tlsv12", "force-tlsv13"} & set(tokens))
+
+    def explicit(tokens: list[str]) -> bool:
+        return any(t in ("ssl-min-ver", "no-sslv3", "no-tlsv10", "no-tlsv11", "force-tlsv12", "force-tlsv13",
+                         "force-sslv3", "force-tlsv10", "force-tlsv11") for t in tokens)
+
+    weak = []
+    undecided = True
+    for b in binds:
+        toks = [a.lower() for a in b.args]
+        eff = toks if "ssl-min-ver" in toks else defaults + toks
+        if explicit(eff):
+            undecided = False
+        if not strong(eff):
+            weak.append(b)
+    if weak and undecided:
+        return Outcome(Status.NOT_TESTED, actual="no explicit minimum TLS version; depends on the HAProxy version default",
+                       evidence="\n".join(b.text() for b in weak[:5]))
+    return Outcome(Status.FAIL if weak else Status.PASS,
+                   actual="TLS below 1.2 may be accepted" if weak else "minimum TLS 1.2 enforced",
+                   evidence="\n".join(b.text() for b in (weak or binds)[:5]))
+
+
+_LOOPBACK = ("127.", "::1", "[::1]", "localhost")
+
+
+def _is_loopback_bind(d: Directive) -> bool:
+    return bool(d.args) and d.args[0].lower().startswith(_LOOPBACK)
+
+
+@check("haproxy_stats_protected", ["haproxy_config"])
+def haproxy_stats_protected(facts: Facts, exp: dict) -> Outcome:
+    dirs = parse_haproxy(facts["haproxy_config"].stdout)
+    by_section: dict[tuple, list[Directive]] = {}
+    for d in dirs:
+        by_section.setdefault(d.ctx, []).append(d)
+    exposed, weak_creds = [], []
+    for ctx, ds in by_section.items():
+        if not any(d.name == "stats" and d.args and d.args[0].lower() in ("enable", "uri") for d in ds):
+            continue
+        for d in ds:
+            if d.name == "stats" and len(d.args) > 1 and d.args[0].lower() == "auth" and \
+                    d.args[1].lower() in ("admin:admin", "admin:password", "admin:haproxy", "haproxy:haproxy"):
+                weak_creds.append(f"{ctx[0]} {ctx[1]}: default credentials")
+        protected = any((d.name == "stats" and d.args and d.args[0].lower() == "auth") or
+                        (d.name == "http-request" and d.args and d.args[0].lower() in ("auth", "deny")) for d in ds)
+        binds = [d for d in ds if d.name == "bind"]
+        if not protected and not (binds and all(_is_loopback_bind(b) for b in binds)):
+            exposed.append(f"{ctx[0]} {ctx[1]}")
+    problems = exposed + weak_creds
+    return Outcome(Status.FAIL if problems else Status.PASS,
+                   actual="; ".join(problems) or "no unauthenticated stats page", evidence="\n".join(problems))
+
+
+@check("haproxy_timeouts", ["haproxy_config"])
+def haproxy_timeouts(facts: Facts, exp: dict) -> Outcome:
+    dirs = parse_haproxy(facts["haproxy_config"].stdout)
+    found = {d.args[0].lower() for d in dirs if d.name == "timeout" and d.args
+             and d.ctx and d.ctx[0] in ("defaults", "frontend", "backend", "listen")}
+    missing = sorted({"client", "server", "connect"} - found)
+    return Outcome(Status.FAIL if missing else Status.PASS,
+                   actual=("missing timeout " + ", ".join(missing)) if missing else "client, server and connect timeouts set")
+
+
+@check("haproxy_http_redirect", ["haproxy_config"])
+def haproxy_http_redirect(facts: Facts, exp: dict) -> Outcome:
+    dirs = parse_haproxy(facts["haproxy_config"].stdout)
+    plain80 = [d for d in dirs if d.name == "bind" and d.args and d.args[0].rsplit(":", 1)[-1] == "80"
+               and "ssl" not in [a.lower() for a in d.args]]
+    if not plain80:
+        return Outcome(Status.PASS, actual="no cleartext port 80 listener")
+    def redirects(d: Directive) -> bool:
+        a = [x.lower() for x in d.args]
+        return "redirect" in ([d.name] + a) and any(a[i] == "scheme" and i + 1 < len(a) and a[i + 1] == "https"
+                                                    for i in range(len(a)))
+    ok = any(redirects(d) for d in dirs)
+    return Outcome(Status.PASS if ok else Status.FAIL,
+                   actual="port 80 redirects to HTTPS" if ok else "port 80 served without HTTPS redirect",
+                   evidence="\n".join(d.text() for d in plain80[:5]))
+
+
 # ---- loading and evaluation ----------------------------------------------
 
 def load_rules(path: str | None = None) -> list[Rule]:
@@ -310,11 +487,17 @@ def needed_collectors(rules: list[Rule]) -> list[str]:
 
 def evaluate(asset: Asset, facts: Facts, rules: list[Rule]) -> list[Finding]:
     findings = []
+    roles = roles_from(facts)
     for r in rules:
         fn = CHECKS[r.check][0]
         needs = _needs(r)
         missing = [n for n in needs if n not in facts or not facts[n].ok]
-        if missing:
+        app = applicable(r, roles)
+        if app is False:
+            out = Outcome(Status.NOT_APPLICABLE, actual=f"{r.applies_to['service']} not detected")
+        elif app is None:
+            out = Outcome(Status.ERROR, actual="collection failed: roles (cannot tell if rule applies)")
+        elif missing:
             out = Outcome(Status.ERROR, actual=f"collection failed: {', '.join(missing)}")
         else:
             try:

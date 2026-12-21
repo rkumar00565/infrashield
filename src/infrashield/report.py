@@ -21,7 +21,7 @@ def build_context(store: Store, scan_id: int) -> dict:
     hosts = store.scan_hosts(scan_id)
     status_counts = Counter(f.status.value for f in findings)
     assessed = status_counts["PASS"] + status_counts["FAIL"]
-    total = len(findings)
+    total = len(findings) - status_counts["NOT_APPLICABLE"]
     sev_counts = Counter(f.severity.value for f in findings if f.status == Status.FAIL)
     by_asset: dict[str, list[Finding]] = {}
     for f in findings:

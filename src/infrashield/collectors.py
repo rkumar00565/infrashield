@@ -27,11 +27,20 @@ COLLECTORS: dict[str, str] = {
     "file_perms": (
         "stat -c '%a %U %G %n' /etc/passwd /etc/shadow /etc/group /etc/gshadow "
         "/etc/ssh/sshd_config /etc/crontab /etc/cron.d /etc/sudoers /etc/ssh/ssh_host_*_key "
-        "/var/run/docker.sock /root /etc/shadow- 2>/dev/null; true"
+        "/var/run/docker.sock /root /etc/shadow- /etc/nginx/nginx.conf /etc/haproxy/haproxy.cfg 2>/dev/null; true"
     ),
     "services": f"for u in {SERVICE_UNITS}; do echo \"$u $(systemctl is-active $u 2>/dev/null)\"; done",
     "uid0_accounts": "awk -F: '$3==0{print $1}' /etc/passwd",
     "empty_password_accounts": "sudo -n /usr/local/libexec/infrashield/empty-passwords",
+    "roles": (
+        'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin:/usr/local/bin"; '
+        "for b in nginx haproxy; do command -v $b >/dev/null 2>&1 && echo $b; done; true"
+    ),
+    "nginx_config": (
+        "sudo -n /usr/local/libexec/infrashield/nginx-config 2>/dev/null || "
+        '(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; nginx -T 2>/dev/null)'
+    ),
+    "haproxy_config": "sudo -n /usr/local/libexec/infrashield/haproxy-config 2>/dev/null || cat /etc/haproxy/haproxy.cfg 2>/dev/null",
     "login_defs": "grep -Ev '^[[:space:]]*(#|$)' /etc/login.defs",
     "lsmod": "lsmod | awk 'NR>1{print $1}'",
     "mounts": "findmnt -rn -o TARGET,OPTIONS",
@@ -72,6 +81,7 @@ Facts = dict[str, Fact]
 
 # Collectors whose legitimate output may be empty (success = exit status 0).
 EMPTY_OK = {
+    "roles",
     "empty_password_accounts", "pending_security_updates", "system_accts_shells", "dup_uids", "dup_users",
     "passwd_nonshadow", "reboot_required", "rhosts", "world_writable", "unowned", "suid_files", "pam_policy",
 }
