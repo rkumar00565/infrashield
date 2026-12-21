@@ -3,7 +3,7 @@
 <table><tr><th>Host</th><th>Rule</th><th>Change</th></tr>{% for i in items %}<tr><td>{{ i.asset_id }}</td><td>{{ i.rule_id }}</td><td><code>{{ i.line }}</code></td></tr>{% endfor %}</table>
 {% if role == 'admin' %}
 {% if p.status in ('proposed','approved') %}<div class="card"><b>1. Approval</b> (four-eyes: someone other than {{ p.created_by }})<br>
-{% if can_approve %}<form method="post" action="/plans/{{ p.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve this plan</button></form>{% else %}<span class="mut">You created this plan, so another admin must approve it.</span>{% endif %}</div>{% endif %}
+{% if can_approve %}<form method="post" action="/plans/{{ p.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ 'Re-approve (renews the 24 h validity)' if p.status == 'approved' else 'Approve this plan' }}</button></form>{% else %}<span class="mut">You created this plan, so another admin must approve it.</span>{% endif %}</div>{% endif %}
 {% if p.status in ('approved','proposed') %}<div class="card"><b>2. Apply</b>
 <p class="mut">Before a real apply the server owner must run <code>sh infrashield-onboard.sh enable-remediation</code> on each host. A dry run changes nothing and shows what would happen.</p>
 <form method="post" action="/plans/{{ p.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}">

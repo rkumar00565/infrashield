@@ -7,7 +7,7 @@
 <td>{{ r.env }} <span class="mut">{{ r.groups|join(', ') }}</span></td><td>
 {% if r.kind == 'host' and not r.pinned %}<span class="pill s-medium">host key not pinned</span>
 {% elif not r.scan %}<span class="pill">not scanned</span>
-{% elif not r.scan.reachable %}<span class="pill s-high">unreachable</span>
+{% elif not r.scan.reachable %}<span class="pill s-high" title="{{ r.scan.detail }}">unreachable</span>
 {% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.fails }} failing</span>
 {% else %}<span class="pill good">clean</span>{% endif %}</td>
 <td>{% if role == 'admin' and r.kind == 'cluster' %}<details><summary class="mut">remove</summary><form method="post" action="/clusters/{{ r.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="type {{ r.id }}" size="14" autocomplete="off"> <button class="danger">Delete</button></form></details>{% endif %}

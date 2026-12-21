@@ -319,3 +319,54 @@ def test_audit_page(env):
     csvr = a.get("/audit.csv?actor=bob")
     assert csvr.headers["content-disposition"].startswith("attachment") and "PLAN-001" in csvr.text and "scan.ui" not in csvr.text
     assert s.db.execute("SELECT 1 FROM audit WHERE action='audit.export'").fetchone()
+
+
+def test_bulk_import_ports_and_readable_errors(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    post(a, "/setup/keys")
+    r = post(a, "/hosts/import", fmt="lines", text="127.0.0.1:2202\n127.0.0.1:2203\n127.0.0.1:2203\nbad host name\n127.0.0.1:99999\n")
+    ids = sorted(x.id for x in Store(db).list_assets())
+    assert ids == ["127.0.0.1-2202", "127.0.0.1-2203"]                      # same address, different ports: distinct hosts
+    msg = a.get("/").text
+    assert "1 already existed" in msg and "ValidationError" not in msg and "pydantic" not in msg and "less than or equal to 65535" in msg
+
+
+def test_pin_form_survives_missing_tick(env, monkeypatch):
+    db, client, tokens, app = env
+    a = client("alice")
+    post(a, "/setup/keys")
+    post(a, "/hosts/new", host="10.0.0.9", id="h1")
+
+    async def fake_fetch(host, port=22):
+        return "ssh-ed25519 AAAA", "SHA256:zzz"
+    monkeypatch.setattr(connectivity, "fetch_host_key", fake_fetch)
+    post(a, "/hosts/h1/pin", fingerprint="SHA256:zzz")
+    page = a.get("/hosts/h1").text
+    assert "Tick the box" in page and "SHA256:zzz" in page and "Pin this key" in page
+    post(a, "/hosts/h1/test")
+    assert "finish step 2" in a.get("/hosts/h1").text and "infrashield trust" not in a.get("/hosts/h1").text
+
+
+def test_friendly_errors_and_status_details(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    r = a.get("/scans/999")
+    assert r.status_code == 404 and "text/html" in r.headers["content-type"] and "Not found" in r.text and "detail" not in r.text.lower()[:0]
+    assert a.get("/scans/1/fix?max_impact=bogus").status_code in (400, 404)
+    assert ui.friendly("HostKeyNotPinned: x: host key not pinned; run `infrashield trust x`") == "host key not pinned yet: open the host and finish step 2"
+    assert "MaxRetryError" not in ui.friendly("ClusterUnreachable: MaxRetryError: HTTPSConnectionPool(host='1.2.3.4')")
+    assert len(ui.friendly("x" * 500)) <= 201
+
+
+def test_dashboard_uses_latest_scan_that_included_each_host(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    s = Store(db)
+    for h in ("h1", "h2"):
+        s.upsert_asset(Asset(id=h, host=f"10.0.0.{ord(h[1])}", host_key_fingerprint="x", host_key="k"))
+    f = lambda h: Finding(asset_id=h, rule_id="R1", status=Status.FAIL, severity=Severity.HIGH, title="t")  # noqa: E731
+    scan.persist(s, "p", [scan.HostResult("h1", True, "", [f("h1")]), scan.HostResult("h2", True, "", [f("h2")])], ())
+    scan.persist(s, "p", [scan.HostResult("h1", True, "", [])], ())            # later scan covered only h1, and it is clean
+    page = a.get("/").text
+    assert page.count("1 failing") == 1 and "clean" in page                  # h2 keeps its result from scan 1

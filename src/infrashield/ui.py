@@ -96,6 +96,24 @@ def remove_user(store: Store, name: str, actor: str = "cli") -> bool:
     return bool(n)
 
 
+def friendly(detail: str) -> str:
+    """Operator-readable version of a host/cluster error (no CLI hints, no library internals)."""
+    d = detail or ""
+    if "HostKeyNotPinned" in d or "not pinned" in d:
+        return "host key not pinned yet: open the host and finish step 2"
+    if "ClusterUnreachable" in d or "MaxRetryError" in d:
+        return "cannot reach the Kubernetes API (connection refused or timed out): check the server address and that the cluster is up"
+    return d[:200] + ("…" if len(d) > 200 else "")
+
+
+def _short(e: Exception) -> str:
+    """Readable one-line message for pydantic validation errors."""
+    from pydantic import ValidationError
+    if isinstance(e, ValidationError):
+        return "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg'].removeprefix('Value error, ')}" for x in e.errors())
+    return str(e)
+
+
 def _parse_lines(text: str) -> inventory.ImportResult:
     """One host per line: `host` or `host:port` (lines starting with # are ignored)."""
     res = inventory.ImportResult()
@@ -105,9 +123,10 @@ def _parse_lines(text: str) -> inventory.ImportResult:
             continue
         host, _, port = line.partition(":")
         try:
-            res.assets.append(Asset(id=host.replace(":", "-"), host=host, port=int(port) if port else 22))
+            p = int(port) if port else 22
+            res.assets.append(Asset(id=host if p == 22 else f"{host}-{p}", host=host, port=p))
         except ValueError as e:
-            res.rejected.append((f"line {n}", str(e)))
+            res.rejected.append((f"line {n}", _short(e)))
     return res
 
 
@@ -117,9 +136,9 @@ class Jobs:
         self.items: dict[str, dict] = {}
         self.lock = threading.Lock()
 
-    def start(self, title: str, user: str, fn) -> str:
+    def start(self, title: str, user: str, fn, back: str = "/") -> str:
         jid = secrets.token_hex(6)
-        job = {"id": jid, "title": title, "user": user, "status": "running", "log": [], "next": None, "started": time.time()}
+        job = {"id": jid, "title": title, "user": user, "status": "running", "log": [], "next": None, "back": back, "started": time.time()}
         with self.lock:
             self.items[jid] = job
             for old in sorted(self.items, key=lambda k: self.items[k]["started"])[:-100]:
@@ -195,6 +214,16 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     def go(url: str) -> RedirectResponse:
         return RedirectResponse(url, status_code=303)
 
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc):
+        if exc.status_code in (303, 307):
+            return RedirectResponse(exc.headers.get("location", "/"), status_code=exc.status_code)
+        titles = {400: "Bad request", 403: "Not allowed", 404: "Not found", 409: "Conflict", 429: "Slow down"}
+        return page(request, "error.html", exc.status_code, code=exc.status_code, title=titles.get(exc.status_code, "Error"),
+                    detail=str(exc.detail))
+
     class NeedLogin(Exception):
         pass
 
@@ -257,12 +286,16 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         scans = s.list_scans()
         latest = scans[0]["id"] if scans else None
         by_asset: dict[str, dict] = {}
-        if latest:
-            for h in s.scan_hosts(latest):
-                by_asset[h["asset_id"]] = {"reachable": bool(h["reachable"]), "fails": 0, "worst": None, "detail": h.get("detail", "")}
-            for f in s.findings(latest):
-                if f.status == Status.FAIL and f.asset_id in by_asset:
-                    d = by_asset[f.asset_id]
+        for sc in scans[:20]:                       # newest scan that included each asset
+            seen = {h["asset_id"]: h for h in s.scan_hosts(sc["id"]) if h["asset_id"] not in by_asset}
+            if not seen:
+                continue
+            for aid, h in seen.items():
+                by_asset[aid] = {"reachable": bool(h["reachable"]), "fails": 0, "worst": None, "scan": sc["id"],
+                                 "detail": friendly(h.get("detail", ""))}
+            for f in s.findings(sc["id"]):
+                d = by_asset.get(f.asset_id)
+                if d and d["scan"] == sc["id"] and f.asset_id in seen and f.status == Status.FAIL:
                     d["fails"] += 1
                     if d["worst"] is None or SEV.index(f.severity.value) < SEV.index(d["worst"]):
                         d["worst"] = f.severity.value
@@ -404,7 +437,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             if s.get_asset(a.id):
                 raise ValueError(f"host '{a.id}' already exists")
         except ValueError as e:
-            flash(request, f"Cannot add host: {e}", "err")
+            flash(request, f"Cannot add host: {_short(e)}", "err")
             return go("/hosts/new")
         s.upsert_asset(a)
         s.audit(user, "host.add", a.id)
@@ -425,9 +458,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, f"Could not parse: {type(e).__name__}: {e}", "err")
             return go("/hosts/new")
         s = store()
-        added = 0
+        added = existing = 0
         for a in res.assets:
             if s.get_asset(a.id):
+                existing += 1
                 continue
             a.key_path = str(keydir / "id_ed25519")
             a.auth = "key"
@@ -436,7 +470,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             added += 1
         s.audit(user, "host.import", f"{added} added")
         errs = [f"{a}: {b}" for a, b in res.rejected]
-        flash(request, f"Imported {added} host(s)." + (f" {len(errs)} line(s) skipped: {'; '.join(map(str, errs[:3]))}" if errs else ""),
+        flash(request, f"Imported {added} host(s)." + (f" {existing} already existed." if existing else "") + (f" {len(errs)} line(s) skipped: {'; '.join(map(str, errs[:3]))}" if errs else ""),
               "ok" if added else "err")
         return go("/")
 
@@ -487,6 +521,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s = store()
         a = get_host(s, host_id)
         if not verified:
+            request.session["pending_key"] = {"host": host_id, "fp": fingerprint}      # keep the form open
             flash(request, "Tick the box to confirm you verified the fingerprint.", "err")
             return go(f"/hosts/{host_id}")
         try:
@@ -498,6 +533,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, f"The host now offers {fp}, which is not the fingerprint you confirmed. Nothing was pinned.", "err")
             return go(f"/hosts/{host_id}")
         if a.host_key and a.host_key != pub and not replace:
+            request.session["pending_key"] = {"host": host_id, "fp": fp}
             flash(request, "This host's key CHANGED. That can mean a reinstall or an attack. Tick 'replace' only if you know why.", "err")
             return go(f"/hosts/{host_id}")
         a.host_key, a.host_key_fingerprint = pub, fp
@@ -511,7 +547,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s = store()
         a = get_host(s, host_id)
         v = asyncio.run(connectivity.validate(a))
-        flash(request, ("Connected: " if v.ok else "Failed: ") + v.detail, "ok" if v.ok else "err")
+        detail = "host key not pinned yet: finish step 2 first" if "not pinned" in v.detail else v.detail
+        flash(request, ("Connected: " if v.ok else "Failed: ") + detail, "ok" if v.ok else "err")
         return go(f"/hosts/{host_id}")
 
     @app.post("/hosts/{host_id}/delete")
@@ -580,7 +617,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 raise
             c.kubeconfig = str(path)
         except Exception as e:
-            flash(request, f"Cannot add cluster: {e}", "err")
+            flash(request, f"Cannot add cluster: {_short(e)}", "err")
             return go("/clusters/new")
         s.upsert_cluster(c)
         s.audit(user, "cluster.add", c.id)
@@ -625,7 +662,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         fl.sort(key=lambda f: (SEV.index(f.severity.value), f.asset_id, f.rule_id))
         fixable = set(hardening.load_fixes())
         prev = [x["id"] for x in s.list_scans() if x["id"] < sid][:1]
-        return page(request, "scan.html", sc=sc, findings=fl[:1000], total=len(fl), hosts=s.scan_hosts(sid), fixable=fixable,
+        hosts = [{**h, "detail": friendly(h.get("detail", ""))} for h in s.scan_hosts(sid)]
+        return page(request, "scan.html", sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
                     flt=status, prev=prev[0] if prev else None)
 
     @app.get("/scans/{sid}/report.html")
@@ -730,7 +768,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 for i in r.items:
                     log.append(f"    {i.rule_id}: {i.status} {i.detail}")
             return f"/plans/{pid}"
-        return go(f"/jobs/{jobs.start(('Dry run ' if dry_run else 'Apply ') + pid, user, work)}")
+        return go(f"/jobs/{jobs.start(('Dry run ' if dry_run else 'Apply ') + pid, user, work, back=f'/plans/{pid}')}")
 
     @app.post("/plans/{pid}/rollback")
     def plan_rollback(request: Request, pid: str, user: str = Depends(admin), asset: str = Form("")):
@@ -739,6 +777,6 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             for r in asyncio.run(hardening.rollback_plan(st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, asset_id=asset or None)):
                 log.append(f"{r.asset_id}: {r.status} {r.detail}")
             return f"/plans/{pid}"
-        return go(f"/jobs/{jobs.start('Rollback ' + pid, user, work)}")
+        return go(f"/jobs/{jobs.start('Rollback ' + pid, user, work, back=f'/plans/{pid}')}")
 
     return app
