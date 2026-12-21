@@ -1,19 +1,61 @@
-{% extends "base.html" %}{% block body %}
-<div class="row"><h1 style="flex:1">Dashboard</h1>{% if role == "admin" %}<a class="btn" href="/hosts/new">+ Add host</a><a class="btn sec" href="/clusters/new">+ Add Kubernetes</a>{% endif %}</div>
-{% if not keys_ready and role == "admin" %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first</a>.</div>{% endif %}
-{% if not rows %}<div class="card">Nothing here yet. Add your first host: it takes about two minutes.</div>{% else %}
-<table><tr><th>Name</th><th>Type</th><th>Address</th><th>Env / groups</th><th>Status</th><th></th></tr>
-{% for r in rows %}<tr><td>{% if r.kind == 'host' %}<a href="/hosts/{{ r.id }}">{{ r.id }}</a>{% else %}{{ r.id }}{% endif %}</td><td>{{ r.kind }}</td><td>{{ r.address }}</td>
-<td>{{ r.env }} <span class="mut">{{ r.groups|join(', ') }}</span></td><td>
-{% if r.kind == 'host' and not r.pinned %}<span class="pill s-medium">host key not pinned</span>
+{% extends "base.html" %}{% block title %} · Overview{% endblock %}{% block body %}
+{% set done = checklist|selectattr(1)|list|length %}
+<div class="page-head"><div class="grow"><h1>Overview</h1><p class="lead" style="margin:0">Security posture of every host and cluster, based on each one's most recent scan.</p></div>
+{% if role == "admin" %}<a class="btn" href="/hosts/new">Add host</a><a class="btn sec" href="/clusters/new">Add Kubernetes</a>{% endif %}</div>
+{% if not keys_ready and role == "admin" %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first</a> so InfraShield can connect without passwords.</div>{% endif %}
+
+{% if not rows %}
+<div class="card empty"><h2>Connect your first server</h2><p class="mut" style="max-width:56ch;margin:0 auto 16px">InfraShield reads configuration over SSH with a key you control. Nothing is installed permanently and no passwords are ever stored.</p>
+{% if role == "admin" %}<a class="btn" href="/hosts/new">Add a host</a> <a class="btn sec" href="/help#start">Read the guide</a>{% else %}<p>Ask an admin to add hosts.</p>{% endif %}</div>
+{% else %}
+<div class="kpis">
+<div class="kpi"><div class="n">{{ stats.assets }}</div><div class="l">Assets · {{ stats.hosts }} hosts, {{ stats.clusters }} clusters</div></div>
+<div class="kpi"><div class="n {% if sevs.critical %}warn{% endif %}">{{ sevs.critical }}</div><div class="l">Critical findings</div></div>
+<div class="kpi"><div class="n">{{ stats.fails }}</div><div class="l">Open findings, all severities</div></div>
+<div class="kpi"><div class="n">{{ stats.clean }}<span class="mut" style="font-size:16px"> / {{ stats.assets }}</span></div><div class="l">Assets with no failing checks</div></div>
+<div class="kpi"><div class="n">{{ stats.unscanned + stats.unreachable }}</div><div class="l">Not scanned or unreachable</div></div>
+</div>
+
+<div class="grid2">
+<div>
+<div class="card"><h2>Open findings by severity</h2>
+{% if stats.fails %}
+<div class="seg" role="img" aria-label="{% for k in sev_order %}{{ sevs[k] }} {{ k }}{% if not loop.last %}, {% endif %}{% endfor %}">{% for k in sev_order %}{% if sevs[k] %}<i class="k-{{ k }}" style="flex:{{ sevs[k] }}" title="{{ k }}: {{ sevs[k] }}"></i>{% endif %}{% endfor %}</div>
+<div class="legend">{% for k in sev_order %}{% if sevs[k] %}<span><i class="sw k-{{ k }}"></i>{{ k|capitalize }} <b>{{ sevs[k] }}</b></span>{% endif %}{% endfor %}</div>
+<p class="hint">Fix critical and high first: they are the ones an attacker can use soonest. <a href="/help#severity">What do the levels mean?</a></p>
+{% else %}<p class="mut" style="margin:0">No failing checks in the latest scans. Re-scan regularly to stay that way.</p>{% endif %}</div>
+
+<div class="card" style="padding:6px 18px 10px"><h2 style="padding-top:12px">Assets, riskiest first</h2>
+<table><thead><tr><th>Asset</th><th>Findings</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr>
+<td>{% if r.kind == 'host' %}<a href="/hosts/{{ r.id }}"><b>{{ r.id }}</b></a>{% else %}<b>{{ r.id }}</b>{% endif %}<span class="tag">{{ r.kind }}</span>
+<div class="mut small">{{ r.address }}{% if r.env %} · {{ r.env }}{% endif %}{% if r.groups %} · {{ r.groups|join(', ') }}{% endif %}</div></td>
+<td>{% if r.scan and r.scan.reachable and r.scan.fails %}<div class="bar" role="img" aria-label="{% for k in sev_order %}{% if r.sev[k] %}{{ r.sev[k] }} {{ k }} {% endif %}{% endfor %}">{% for k in sev_order %}{% if r.sev[k] %}<i class="k-{{ k }}" style="flex:{{ r.sev[k] }}"></i>{% endif %}{% endfor %}</div>
+{% set parts = [] %}{% for k in sev_order %}{% if r.sev[k] %}{% set _ = parts.append(r.sev[k] ~ ' ' ~ k) %}{% endif %}{% endfor %}<div class="mut small">{{ parts|join(' · ') }}</div>{% else %}<span class="mut">—</span>{% endif %}</td>
+<td>{% if r.kind == 'host' and not r.pinned %}<span class="pill s-medium">key not pinned</span>
 {% elif not r.scan %}<span class="pill">not scanned</span>
 {% elif not r.scan.reachable %}<span class="pill s-high" title="{{ r.scan.detail }}">unreachable</span>
-{% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.fails }} failing</span>
+{% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.worst }} risk</span>
 {% else %}<span class="pill good">clean</span>{% endif %}</td>
-<td>{% if role == 'admin' and r.kind == 'cluster' %}<details><summary class="mut">remove</summary><form method="post" action="/clusters/{{ r.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="type {{ r.id }}" size="14" autocomplete="off"> <button class="danger">Delete</button></form></details>{% endif %}
-{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><button class="sec">Scan</button></form>{% endif %}</td></tr>{% endfor %}</table>
-{% if role == 'admin' %}<form method="post" action="/scan" class="card row"><input type="hidden" name="csrf" value="{{ csrf }}"><b>Scan</b>
-<select name="group"><option value="">everything</option>{% for g in groups %}<option>{{ g }}</option>{% endfor %}</select><button>Run scan</button></form>{% endif %}{% endif %}
-{% if latest %}<p>Latest scan: <a href="/scans/{{ latest }}">#{{ latest }}</a> — review findings and fix them there.</p>{% endif %}
-{% if plans %}<h2>Recent fix plans</h2><table>{% for p in plans %}<tr><td><a href="/plans/{{ p.id }}">{{ p.id }}</a></td><td>{{ p.status }}</td><td>by {{ p.created_by }}</td></tr>{% endfor %}</table>{% endif %}
+<td style="text-align:right"><div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">{% if r.scan %}<a class="small" href="/scans/{{ r.scan.scan }}">scan #{{ r.scan.scan }}</a> {% endif %}
+{% if role == 'admin' %}<form method="post" action="/scan" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><button class="sec" style="padding:3px 10px">Scan</button></form>
+{% if r.kind == 'cluster' %}<details style="display:inline-block"><summary class="mut small">remove</summary><form method="post" action="/clusters/{{ r.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="confirm" placeholder="type {{ r.id }}" size="14" autocomplete="off"> <button class="danger">Delete</button></form></details>{% endif %}{% endif %}</div></td></tr>{% endfor %}
+</tbody></table>
+{% if role == 'admin' %}<form method="post" action="/scan" class="row" style="padding:12px 0 4px;border-top:1px solid var(--line)"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="mut">Scan many at once:</span>
+<select name="group" aria-label="Group to scan"><option value="">everything</option>{% for g in groups %}<option>{{ g }}</option>{% endfor %}</select><button>Run scan</button></form>{% endif %}</div>
+</div>
+
+<div>
+{% if done < checklist|length and role == "admin" %}<div class="card"><h2>Get started · {{ done }} of {{ checklist|length }}</h2>
+<div class="prog" role="progressbar" aria-valuenow="{{ done }}" aria-valuemin="0" aria-valuemax="{{ checklist|length }}"><i style="width:{{ (done * 100 / checklist|length)|round }}%"></i></div>
+<ul class="check">{% for label, ok, href in checklist %}<li><span class="tick {% if ok %}done{% endif %}" aria-hidden="true">{% if ok %}✓{% endif %}</span>{% if ok %}<span class="mut">{{ label }}</span>{% else %}<a href="{{ href }}">{{ label }}</a>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+<div class="card"><h2>Recent scans</h2>
+{% if recent_scans %}<table><tbody>{% for sc in recent_scans %}<tr><td><a href="/scans/{{ sc.id }}">Scan #{{ sc.id }}</a><div class="mut small">{{ sc.started_at[:16]|replace('T',' ') }} · {{ sc.profile }}</div></td><td style="text-align:right"><a class="small" href="/scans/{{ sc.id }}/report.html">report</a></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="mut" style="margin:0">No scans yet.</p>{% endif %}</div>
+<div class="card"><h2>Fix plans</h2>
+{% if plans %}<table><tbody>{% for p in plans %}<tr><td><a href="/plans/{{ p.id }}">{{ p.id }}</a><div class="mut small">by {{ p.created_by }}</div></td><td style="text-align:right"><span class="pill">{{ p.status }}</span></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="mut" style="margin:0">None yet. Open a scan, tick findings marked <i>auto-fix</i>, and preview a plan. <a href="/help#fix">How fixing works</a></p>{% endif %}</div>
+<div class="tip">New here? The <a href="/help">Help &amp; guide</a> explains every page in two minutes.</div>
+</div></div>
+{% endif %}
 {% endblock %}

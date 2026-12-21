@@ -205,7 +205,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         sess = request.session
         html = env.get_template(name).render(user=sess.get("user"), role=sess.get("role"), csrf=sess.get("csrf", ""),
-                                             flash=sess.pop("flash", None), **ctx)
+                                             flash=sess.pop("flash", None), path=request.url.path, **ctx)
         return HTMLResponse(html, status_code=status)
 
     def flash(request: Request, msg: str, kind: str = "ok") -> None:
@@ -304,8 +304,36 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         rows += [{"kind": "cluster", "id": c.id, "address": c.context or "default context", "env": c.environment,
                   "groups": c.groups, "pinned": True, "scan": by_asset.get(c.id)} for c in s.list_clusters()]
         groups = sorted({g for r in rows for g in r["groups"]})
-        return page(request, "dashboard.html", rows=rows, latest=latest, groups=groups, plans=_plans(s)[:5],
+        sevs = {k: 0 for k in SEV}
+        for r in rows:
+            sc = r["scan"]
+            r["sev"] = {k: 0 for k in SEV}
+            if sc and sc["reachable"]:
+                for f in s.findings(sc["scan"]):
+                    if f.asset_id == r["id"] and f.status == Status.FAIL:
+                        r["sev"][f.severity.value] += 1
+                        sevs[f.severity.value] += 1
+        rank = lambda r: (r["scan"] is None, [-r["sev"][k] for k in SEV])
+        rows.sort(key=rank)
+        total_fail = sum(sevs.values())
+        stats = {"assets": len(rows), "hosts": sum(r["kind"] == "host" for r in rows),
+                 "clusters": sum(r["kind"] == "cluster" for r in rows),
+                 "unscanned": sum(1 for r in rows if not r["scan"]),
+                 "unreachable": sum(1 for r in rows if r["scan"] and not r["scan"]["reachable"]),
+                 "unpinned": sum(1 for r in rows if r["kind"] == "host" and not r["pinned"]),
+                 "clean": sum(1 for r in rows if r["scan"] and r["scan"]["reachable"] and not r["scan"]["fails"]),
+                 "fails": total_fail}
+        checklist = [("Create SSH keys", (keydir / "id_ed25519.pub").exists(), "/setup"),
+                     ("Add a host or cluster", bool(rows), "/hosts/new"),
+                     ("Pin its host key", bool(rows) and stats["unpinned"] == 0, "/hosts/new"),
+                     ("Run a first scan", bool(scans), "/scans")]
+        return page(request, "dashboard.html", sevs=sevs, stats=stats, checklist=checklist, sev_order=SEV,
+                    recent_scans=scans[:5], rows=rows, latest=latest, groups=groups, plans=_plans(s)[:5],
                     keys_ready=(keydir / "id_ed25519.pub").exists(), jobs=list(jobs.items.values())[-3:])
+
+    @app.get("/help")
+    def help_page(request: Request, user: str = Depends(viewer)):
+        return page(request, "help.html")
 
     # ------------------------------------------------ users
     def need_admin(request: Request, user: str = Depends(viewer)) -> str:

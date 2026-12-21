@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% block title %} · Help{% endblock %}{% block body %}
+<h1>Help &amp; guide</h1>
+<p class="lead">InfraShield checks your Linux servers, web servers and Kubernetes clusters against security best practice, then helps you fix what it finds. Everything is read-only until you explicitly approve a fix.</p>
+<div class="toc"><a href="#start">Quick start</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
+
+<div class="card" id="start"><h2>Quick start (about 5 minutes)</h2>
+<div class="steps">
+<div class="step"><div><b>Create SSH keys.</b> <a href="/setup">SSH keys</a> generates the key pair InfraShield uses. Copy the public key; the page also gives a one-command script to run on each server.</div></div><br>
+<div class="step"><div><b>Prepare the server.</b> Run the onboarding script on the target as an admin. It creates a read-only <code>infrashield</code> account that can only run a short list of fixed, root-owned read-only helpers.</div></div><br>
+<div class="step"><div><b>Add the host.</b> <a href="/hosts/new">Add host</a>, then fetch and verify the host key fingerprint (this stops someone impersonating the server). For Kubernetes use <a href="/clusters/new">Add Kubernetes</a> and upload a read-only kubeconfig.</div></div><br>
+<div class="step"><div><b>Scan.</b> Press <i>Scan</i> on the <a href="/">Overview</a>. Progress refreshes automatically.</div></div><br>
+<div class="step"><div><b>Read results, then fix.</b> Open the scan, start with critical and high, tick findings marked auto-fix and preview a plan.</div></div></div></div>
+
+<div class="card" id="pages"><h2>What each page does</h2><dl class="gl">
+<dt>Overview</dt><dd>Totals, severity mix and every asset ranked by risk. Starting point for the day.</dd>
+<dt>Scans</dt><dd>History of scans. Open one to filter findings, export CSV/PDF, view the HTML report, or compare with an earlier scan to see what got fixed or regressed.</dd>
+<dt>Fixes</dt><dd>Fix plans: preview, approval, apply, verify and rollback.</dd>
+<dt>Add host / Kubernetes</dt><dd>Connect assets. Bulk import takes one host per line. Admins only.</dd>
+<dt>SSH keys</dt><dd>The public key to install on servers, plus the onboarding script.</dd>
+<dt>Users / Audit log</dt><dd>Manage who can sign in; see who did what and when. Admins only.</dd></dl></div>
+
+<div class="card" id="severity"><h2>Severity and result labels</h2><dl class="gl">
+<dt><span class="pill s-critical">critical</span></dt><dd>Directly exploitable or exposes everything (for example root login with weak auth). Fix first.</dd>
+<dt><span class="pill s-high">high</span></dt><dd>Serious weakness that makes an attack much easier. Fix this week.</dd>
+<dt><span class="pill s-medium">medium</span></dt><dd>Hardening gap or defence-in-depth. Plan it in.</dd>
+<dt><span class="pill s-low">low / info</span></dt><dd>Minor or informational. Fix when convenient.</dd>
+<dt>PASS</dt><dd>The check ran and the system meets it.</dd>
+<dt>FAIL</dt><dd>The check ran and the system does not meet it.</dd>
+<dt>NOT TESTED / ERROR</dt><dd>InfraShield could not read the data (missing helper, permissions, tool absent). These are <b>never counted as passing</b>. Re-run onboarding on the host if you see many.</dd>
+<dt>Not applicable</dt><dd>The check does not apply (for example NGINX rules on a server without NGINX). These are hidden from reports.</dd></dl></div>
+
+<div class="card" id="fix"><h2>Fixing safely</h2>
+<p>Only findings marked <i>auto-fix</i> can be changed by InfraShield (sysctl, SSH daemon settings, file permissions). The flow is built so a mistake is hard:</p>
+<ol><li><b>Preview</b> shows the exact lines that would change. Nothing happens yet.</li><li><b>A different admin approves.</b> The person who made a plan cannot approve it (four-eyes). Approval expires after 24 hours and is tied to the exact plan contents.</li><li><b>Apply</b> runs inside the maintenance window, on a canary host first, then in batches.</li><li><b>Verify and roll back.</b> If a check fails after applying, changes are rolled back automatically. You can also roll back by hand.</li></ol>
+<div class="tip">Fixes use a separate <code>infrashield-fix</code> account which is only enabled when you opt in during onboarding.</div></div>
+
+<div class="card" id="roles"><h2>Roles</h2><dl class="gl"><dt>viewer</dt><dd>Can see results, reports and exports. Cannot change anything.</dd><dt>admin</dt><dd>Everything: connect assets, scan, create and approve fixes, manage users.</dd></dl></div>
+
+<div class="card" id="faq"><h2>Troubleshooting</h2><dl class="gl">
+<dt>"Unreachable"</dt><dd>Use <i>Test connection</i> on the host page. Common causes: firewall, wrong user or port, public key not installed.</dd>
+<dt>"Host key changed"</dt><dd>The server's identity differs from the pinned one. Investigate before re-pinning: it can be a reinstall, or an attack.</dd>
+<dt>Many NOT TESTED results</dt><dd>The read-only helpers are missing. Re-run the onboarding script on that host.</dd>
+<dt>Signed out unexpectedly</dt><dd>Sessions are short-lived. Sign in again with your token; lost tokens can be reset by an admin.</dd>
+<dt>Forgot admin token</dt><dd>On the server running InfraShield, use the CLI <code>infrashield ui add-user NAME --role admin</code> command (re-running it for an existing name issues a new token).</dd></dl></div>
+
+<div class="card" id="security"><h2>Security promises</h2><ul style="margin:0;padding-left:20px">
+<li>Passwords are never asked for, stored or logged. Access is key, certificate or agent only.</li>
+<li>Server identity is pinned on first connect and checked every time.</li>
+<li>The assessment account can only run fixed read-only helpers.</li>
+<li>Every sign-in, scan and fix is recorded in the audit log.</li>
+<li>This page and the whole UI run without JavaScript.</li></ul></div>
+{% endblock %}

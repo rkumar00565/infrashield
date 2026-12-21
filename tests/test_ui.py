@@ -369,7 +369,7 @@ def test_dashboard_uses_latest_scan_that_included_each_host(env):
     scan.persist(s, "p", [scan.HostResult("h1", True, "", [f("h1")]), scan.HostResult("h2", True, "", [f("h2")])], ())
     scan.persist(s, "p", [scan.HostResult("h1", True, "", [])], ())            # later scan covered only h1, and it is clean
     page = a.get("/").text
-    assert page.count("1 failing") == 1 and "clean" in page                  # h2 keeps its result from scan 1
+    assert page.count("high risk") == 1 and "clean" in page                  # h2 keeps its result from scan 1
 
 
 def test_viewer_does_not_see_admin_controls(env):
@@ -391,3 +391,20 @@ def test_scan_page_all_view_shows_result_column_failures_first(env):
     sid = scan.persist(s, "p", [scan.HostResult("h", True, "", fs)], ())
     t = client("alice").get(f"/scans/{sid}?status=ALL").text
     assert "<th>Result</th>" in t and t.index("fails") < t.index("passes") and ">pass<" in t and ">fail<" in t
+
+
+def test_help_page_and_dashboard_overview(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    h = a.get("/help")
+    assert h.status_code == 200 and "Quick start" in h.text and "Severity" in h.text
+    s = Store(db)
+    s.upsert_asset(Asset(id="h1", host="10.0.0.1", host_key_fingerprint="x", host_key="k"))
+    f = Finding(asset_id="h1", rule_id="R1", status=Status.FAIL, severity=Severity.CRITICAL, title="t")
+    scan.persist(s, "p", [scan.HostResult("h1", True, "", [f])], ())
+    d = a.get("/").text
+    assert "Open findings by severity" in d and "Critical findings" in d and 'aria-current="page"' in d
+    assert "Get started" in d                                   # admin sees the checklist
+    v = client("vic").get("/").text
+    assert "Get started" not in v and "Add host" not in v        # viewer: no admin chrome
+    assert client("vic").get("/help").status_code == 200
