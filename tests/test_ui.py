@@ -1,0 +1,231 @@
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from infrashield import connectivity, hardening, scan, schedule, ui
+from infrashield.models import Asset, Finding, Severity, Status
+from infrashield.store import Store
+
+KUBE = """apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: 'https://1.2.3.4:6443'}}]
+users: [{name: u, user: {token: abc}}]
+contexts: [{name: ctx, context: {cluster: c, user: u}}]
+"""
+
+
+@pytest.fixture
+def env(tmp_path):
+    db = tmp_path / "state" / "t.db"
+    s = Store(db)
+    tokens = {"alice": ui.add_user(s, "alice"), "bob": ui.add_user(s, "bob"), "vic": ui.add_user(s, "vic", "viewer")}
+    app = ui.create_app(db)
+
+    def client(name):
+        c = TestClient(app, base_url="http://localhost", follow_redirects=False)
+        r = c.post("/login", data={"token": tokens[name]})
+        assert r.status_code == 303
+        return c
+    return db, client, tokens, app
+
+
+def csrf(c, path="/setup"):
+    html = c.get(path).text
+    return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+
+
+def post(c, path, **data):
+    return c.post(path, data={"csrf": csrf(c), **data})
+
+
+def test_auth_required_and_login_failures(env):
+    db, client, tokens, app = env
+    anon = TestClient(app, base_url="http://localhost", follow_redirects=False)
+    for path in ("/", "/hosts/new", "/scans", "/plans", "/setup", "/hosts/x/onboard.sh"):
+        assert anon.get(path).headers["location"] == "/login"
+    assert anon.post("/scan", data={"csrf": "x"}).headers["location"] == "/login"
+    assert anon.post("/login", data={"token": "nope"}).status_code == 401
+    for _ in range(9):
+        anon.post("/login", data={"token": "nope"})
+    assert anon.post("/login", data={"token": tokens["alice"]}).status_code == 429       # throttled even with a good token
+    # token is stored hashed only
+    assert tokens["alice"] not in open(db, "rb").read().decode("latin1")
+
+
+def test_csrf_viewer_and_host_header(env):
+    db, client, tokens, app = env
+    a, v = client("alice"), client("vic")
+    assert a.post("/setup/keys", data={}).status_code == 403
+    assert a.post("/setup/keys", data={"csrf": "wrong"}).status_code == 403
+    assert v.post("/setup/keys", data={"csrf": csrf(v)}).status_code == 403             # read-only user
+    assert v.get("/").status_code == 200
+    r = a.get("/", headers={"host": "evil.example"})
+    assert r.status_code == 400
+    h = a.get("/").headers
+    assert "default-src 'none'" in h["content-security-policy"] and h["cache-control"] == "no-store"
+
+
+def test_add_host_pin_flow(env, monkeypatch):
+    db, client, tokens, app = env
+    a = client("alice")
+    assert post(a, "/hosts/new", host="10.0.0.5").headers["location"] == "/setup"        # no keys yet
+    post(a, "/setup/keys")
+    assert (db.parent / "keys" / "id_ed25519").stat().st_mode & 0o777 == 0o600
+    r = post(a, "/hosts/new", host="10.0.0.5", id="web-1", groups="web, prod")
+    assert r.headers["location"] == "/hosts/web-1"
+    asset = Store(db).get_asset("web-1")
+    assert asset.groups == ["web", "prod"] and asset.key_path.endswith("id_ed25519") and asset.fix_key_path.endswith("fix_ed25519")
+    assert "ssh-ed25519" in a.get("/hosts/web-1/onboard.sh").text and "enable-remediation" not in a.get("/hosts/web-1/onboard.sh").text
+    assert "enable-remediation" in a.get("/hosts/web-1/onboard.sh?remediation=1").text
+    assert post(a, "/hosts/new", host="10.0.0.5", id="web-1").headers["location"] == "/hosts/new"   # duplicate
+    assert post(a, "/hosts/new", host="-oProxyCommand=x", id="bad").headers["location"] == "/hosts/new"
+
+    state = {"fp": "SHA256:aaa", "pub": "ssh-ed25519 AAAA"}
+
+    async def fake_fetch(host, port=22):
+        return state["pub"], state["fp"]
+    monkeypatch.setattr(connectivity, "fetch_host_key", fake_fetch)
+    post(a, "/hosts/web-1/hostkey")
+    assert "SHA256:aaa" in a.get("/hosts/web-1").text
+    # must tick the verification box
+    post(a, "/hosts/web-1/pin", fingerprint="SHA256:aaa")
+    assert Store(db).get_asset("web-1").host_key is None
+    # host key changes between display and confirmation -> refuse
+    state["fp"] = "SHA256:evil"
+    post(a, "/hosts/web-1/pin", fingerprint="SHA256:aaa", verified="1")
+    assert Store(db).get_asset("web-1").host_key is None
+    state["fp"] = "SHA256:aaa"
+    post(a, "/hosts/web-1/pin", fingerprint="SHA256:aaa", verified="1")
+    assert Store(db).get_asset("web-1").host_key_fingerprint == "SHA256:aaa"
+    # later key change needs explicit "replace"
+    state.update(fp="SHA256:bbb", pub="ssh-ed25519 BBBB")
+    post(a, "/hosts/web-1/pin", fingerprint="SHA256:bbb", verified="1")
+    assert Store(db).get_asset("web-1").host_key_fingerprint == "SHA256:aaa"
+    post(a, "/hosts/web-1/pin", fingerprint="SHA256:bbb", verified="1", replace="1")
+    assert Store(db).get_asset("web-1").host_key_fingerprint == "SHA256:bbb"
+
+    async def fake_validate(asset):
+        return connectivity.Validation(asset.id, True, "connected as infrashield")
+    monkeypatch.setattr(connectivity, "validate", fake_validate)
+    post(a, "/hosts/web-1/test")
+    assert "connected as infrashield" in a.get("/hosts/web-1").text
+
+
+def test_bulk_import_and_xss(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    post(a, "/setup/keys")
+    post(a, "/hosts/import", fmt="lines", text="10.1.1.1\n10.1.1.2:2222\n")
+    assets = {x.id: x for x in Store(db).list_assets()}
+    assert len(assets) == 2 and all(x.key_path.endswith("id_ed25519") for x in assets.values())
+    post(a, "/hosts/new", host="h3", id="x.y", groups="<script>alert(1)</script>")
+    page = a.get("/").text
+    assert "<script>alert(1)" not in page and "&lt;script&gt;" in page
+
+
+def test_cluster_upload_validation(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    tk = csrf(a, "/clusters/new")
+
+    def up(name, body, ctx=""):
+        return a.post("/clusters/new", data={"csrf": tk, "id": name, "context": ctx}, files={"kubeconfig": ("k.yaml", body)})
+    assert up("prod", KUBE, "ctx").headers["location"] == "/"
+    c = Store(db).list_clusters()[0]
+    import os
+    assert os.stat(c.kubeconfig).st_mode & 0o777 == 0o600 and c.kubeconfig.startswith(str(db.parent / "kubeconfigs"))
+    assert up("prod", KUBE).headers["location"] == "/clusters/new"                         # duplicate
+    assert up("bad", KUBE.replace("{token: abc}", "{exec: {command: sh}}")).headers["location"] == "/clusters/new"
+    assert up("../evil", KUBE).headers["location"] == "/clusters/new"
+    assert up("ctx2", KUBE, "missing").headers["location"] == "/clusters/new"
+    assert not (db.parent / "kubeconfigs" / "bad.yaml").exists() and len(Store(db).list_clusters()) == 1
+    assert "kind: ClusterRole" in a.get("/clusters/rbac.yaml").text
+
+
+def seed_scan(db):
+    s = Store(db)
+    s.upsert_asset(Asset(id="web-1", host="10.0.0.5", host_key_fingerprint="SHA256:a", host_key="k", fix_key_path="/k"))
+    fs = [Finding(asset_id="web-1", rule_id=r, status=Status.FAIL, severity=Severity.MEDIUM, title=f"t-{r}", actual="bad")
+          for r in ("SSH-005", "NET-002")]
+    return scan.persist(s, "p", [scan.HostResult("web-1", True, "", fs)], ())
+
+
+def wait_job(c, location):
+    import time
+    for _ in range(100):
+        t = c.get(location).text
+        if "running" not in t:
+            return t
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def test_scan_job_reports_and_exports(env, monkeypatch):
+    db, client, tokens, app = env
+    a = client("alice")
+    sid = seed_scan(db)
+    monkeypatch.setattr(schedule, "execute_scan", lambda store, group, profile, tools, only=None: (sid, 0))
+    r = post(a, "/scan", only="web-1")
+    assert r.headers["location"].startswith("/jobs/")
+    assert "Scan {} finished".format(sid) in wait_job(a, r.headers["location"])
+    page = a.get(f"/scans/{sid}").text
+    assert "SSH-005" in page and "Fix vulnerabilities" in page
+    assert a.get(f"/scans/{sid}/report.pdf").content[:5] == b"%PDF-"
+    assert a.get(f"/scans/{sid}/findings.csv").headers["content-disposition"].startswith("attachment")
+    assert "<html" in a.get(f"/scans/{sid}/report.html").text
+    assert a.get("/scans/999/report.html").status_code == 404 and a.get("/jobs/nope").status_code == 404
+
+
+def test_fix_flow_four_eyes_and_confirmation(env, monkeypatch):
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    sid = seed_scan(db)
+    assert "SSH-005" in a.get(f"/scans/{sid}/fix").text
+    plan_url = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"]
+    pid = plan_url.rsplit("/", 1)[1]
+    assert "another admin must approve" in a.get(plan_url).text
+    post(a, f"/plans/{pid}/approve")
+    assert Store(db).get_plan(pid)["status"] == "proposed"                                 # self-approval refused
+    post(b, f"/plans/{pid}/approve")
+    assert Store(db).get_plan(pid)["status"] == "approved"
+    full = Store(db).get_plan(pid)["hash"]
+
+    calls = []
+
+    async def fake_apply(store, plan_id, executor, **kw):
+        calls.append(kw)
+        return [hardening.HostReport("web-1", "verified", "ok", items=[hardening.ItemResult("SSH-005", "verified")])]
+    monkeypatch.setattr(hardening, "apply_plan", fake_apply)
+    monkeypatch.setattr(hardening, "SSHExecutor", lambda rules: object())
+    r = post(b, f"/plans/{pid}/apply", confirm_hash=full[:8], window="22:00-06:00", tz="Asia/Kolkata", batch_size="500")
+    out = wait_job(b, r.headers["location"])
+    assert "web-1: verified" in out and calls[0]["expect_hash"] == full[:8] and calls[0]["batch_size"] == 20
+    assert calls[0]["actor"] == "bob" and calls[0]["tz"] == "Asia/Kolkata" and calls[0]["dry_run"] is False
+    # a viewer can look but not act
+    v = client("vic")
+    assert v.get(f"/plans/{pid}").status_code == 200 and "Approve this plan" not in v.get(f"/plans/{pid}").text
+    assert v.post(f"/plans/{pid}/apply", data={"csrf": csrf(v)}).status_code == 403
+
+
+def test_apply_errors_surface_in_job(env):
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    sid = seed_scan(db)
+    pid = post(a, f"/scans/{sid}/fix").headers["location"].rsplit("/", 1)[1]
+    r = post(b, f"/plans/{pid}/apply", confirm_hash="deadbeef")                            # not approved / wrong hash
+    out = wait_job(b, r.headers["location"])
+    assert "failed" in out and "ValueError" in out
+
+
+def test_cli_user_management(tmp_path):
+    from typer.testing import CliRunner
+
+    from infrashield.cli import app
+    db = str(tmp_path / "t.db")
+    r = CliRunner()
+    res = r.invoke(app, ["ui", "add-user", "carol", "--db", db])
+    assert res.exit_code == 0 and len(res.output.split()[-1]) > 30
+    assert r.invoke(app, ["ui", "add-user", "bad name", "--db", db]).exit_code == 2
+    assert "carol" in r.invoke(app, ["ui", "list-users", "--db", db]).output
+    assert r.invoke(app, ["ui", "serve", "--db", str(tmp_path / "empty.db")]).exit_code == 2     # refuses without users

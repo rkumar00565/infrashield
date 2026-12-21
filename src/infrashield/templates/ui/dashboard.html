@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block body %}
+<div class="row"><h1 style="flex:1">Dashboard</h1><a class="btn" href="/hosts/new">+ Add host</a><a class="btn sec" href="/clusters/new">+ Add Kubernetes</a></div>
+{% if not keys_ready %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first</a>.</div>{% endif %}
+{% if not rows %}<div class="card">Nothing here yet. Add your first host: it takes about two minutes.</div>{% else %}
+<table><tr><th>Name</th><th>Type</th><th>Address</th><th>Env / groups</th><th>Status</th><th></th></tr>
+{% for r in rows %}<tr><td>{% if r.kind == 'host' %}<a href="/hosts/{{ r.id }}">{{ r.id }}</a>{% else %}{{ r.id }}{% endif %}</td><td>{{ r.kind }}</td><td>{{ r.address }}</td>
+<td>{{ r.env }} <span class="mut">{{ r.groups|join(', ') }}</span></td><td>
+{% if r.kind == 'host' and not r.pinned %}<span class="pill s-medium">host key not pinned</span>
+{% elif not r.scan %}<span class="pill">not scanned</span>
+{% elif not r.scan.reachable %}<span class="pill s-high">unreachable</span>
+{% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.fails }} failing</span>
+{% else %}<span class="pill good">clean</span>{% endif %}</td>
+<td>{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><button class="sec">Scan</button></form>{% endif %}</td></tr>{% endfor %}</table>
+{% if role == 'admin' %}<form method="post" action="/scan" class="card row"><input type="hidden" name="csrf" value="{{ csrf }}"><b>Scan</b>
+<select name="group"><option value="">everything</option>{% for g in groups %}<option>{{ g }}</option>{% endfor %}</select><button>Run scan</button></form>{% endif %}{% endif %}
+{% if latest %}<p>Latest scan: <a href="/scans/{{ latest }}">#{{ latest }}</a> — review findings and fix them there.</p>{% endif %}
+{% if plans %}<h2>Recent fix plans</h2><table>{% for p in plans %}<tr><td><a href="/plans/{{ p.id }}">{{ p.id }}</a></td><td>{{ p.status }}</td><td>by {{ p.created_by }}</td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}

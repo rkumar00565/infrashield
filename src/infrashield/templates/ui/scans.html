@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block body %}<h1>Scans</h1><table><tr><th>#</th><th>Started</th><th>Profile</th><th>Tools</th></tr>
+{% for s in scans %}<tr><td><a href="/scans/{{ s.id }}">{{ s.id }}</a></td><td>{{ s.started_at }}</td><td>{{ s.profile }}</td><td>{{ s.tools or '-' }}</td></tr>{% endfor %}</table>{% endblock %}

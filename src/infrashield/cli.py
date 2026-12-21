@@ -346,6 +346,59 @@ def schedule_crontab(db: Path = DB_OPTION):
     console.print(schedule_mod.crontab_line(db), soft_wrap=True, markup=False, highlight=False)
 
 
+ui_app = typer.Typer(help="Web UI: add hosts/clusters, scan and fix from a browser.", no_args_is_help=True)
+app.add_typer(ui_app, name="ui")
+
+
+@ui_app.command("add-user")
+def ui_add_user(name: str, role: str = typer.Option("admin", help="admin (can change things) or viewer (read-only)"), db: Path = DB_OPTION):
+    """Create a UI user (or reset their token). The token is shown once."""
+    from . import ui as ui_mod
+    try:
+        token = ui_mod.add_user(Store(db), name, role)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    console.print(f"User [bold]{name}[/bold] ({role}). Access token (shown once, give it only to {name}):")
+    console.print(token, markup=False, highlight=False)
+
+
+@ui_app.command("list-users")
+def ui_list_users(db: Path = DB_OPTION):
+    from . import ui as ui_mod
+    t = Table("User", "Role")
+    for u in ui_mod.list_users(Store(db)):
+        t.add_row(u["name"], u["role"])
+    console.print(t)
+
+
+@ui_app.command("remove-user")
+def ui_remove_user(name: str, db: Path = DB_OPTION):
+    from . import ui as ui_mod
+    if not ui_mod.remove_user(Store(db), name):
+        raise typer.Exit(2)
+
+
+@ui_app.command("serve")
+def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. Keep 127.0.0.1 and use an SSH tunnel, or put TLS in front."),
+             port: int = typer.Option(8800), allow_host: list[str] = typer.Option([], "--allow-host", help="Extra Host header names to accept (when not on localhost)"),
+             db: Path = DB_OPTION):
+    """Start the web UI."""
+    import os
+
+    import uvicorn
+
+    from . import ui as ui_mod
+    if not ui_mod.list_users(Store(db)):
+        console.print("[red]No UI users yet. Create one: infrashield ui add-user NAME[/red]")
+        raise typer.Exit(2)
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print("[yellow]Warning: the UI has no TLS of its own. Do not expose it without a TLS reverse proxy or VPN.[/yellow]")
+    application = ui_mod.create_app(db, allow_host, allow_self_approve=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1")
+    console.print(f"InfraShield UI on http://{host}:{port}")
+    uvicorn.run(application, host=host, port=port, log_level="warning")
+
+
 harden_app = typer.Typer(help="Plan, approve and apply reviewed hardening fixes.", no_args_is_help=True)
 app.add_typer(harden_app, name="harden")
 AS = typer.Option(None, "--as", help="Your name for the audit trail (default: OS user).")

@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block body %}<h1>Setup</h1>
+<div class="card"><h2 style="margin-top:0">SSH keys</h2>
+<p>InfraShield connects with an SSH key, never a password. Two keys are used: one <b>read-only</b> key for scanning, and a separate <b>fix</b> key that only works on hosts where the client has enabled remediation.</p>
+<p>Assessment key: {% if have %}<span class="pill good">ready</span>{% else %}<span class="pill s-high">missing</span>{% endif %} &nbsp; Fix key: {% if have_fix %}<span class="pill good">ready</span>{% else %}<span class="pill s-high">missing</span>{% endif %}</p>
+{% if not (have and have_fix) %}{% if role == 'admin' %}<form method="post" action="/setup/keys"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Create keys</button></form>{% endif %}{% endif %}
+{% if pub %}<p class="mut">Public key (safe to share):</p><pre>{{ pub }}</pre>{% endif %}</div>
+<div class="card"><h2 style="margin-top:0">Kubernetes</h2><p>Give each cluster owner this read-only role (no access to Secrets) to create a kubeconfig for you.</p><a class="btn sec" href="/clusters/rbac.yaml">Download RBAC manifest</a></div>{% endblock %}

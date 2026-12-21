@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block body %}<h1>{{ p.id }} <span class="pill">{{ p.status }}</span></h1>
+<p class="mut">Created by {{ p.created_by }} · hash <code>{{ p.hash[:12] }}</code>{% if p.approved_by %} · approved by {{ p.approved_by }} at {{ p.approved_at }}{% endif %}</p>
+<table><tr><th>Host</th><th>Rule</th><th>Change</th></tr>{% for i in items %}<tr><td>{{ i.asset_id }}</td><td>{{ i.rule_id }}</td><td><code>{{ i.line }}</code></td></tr>{% endfor %}</table>
+{% if role == 'admin' %}
+{% if p.status in ('proposed','approved') %}<div class="card"><b>1. Approval</b> (four-eyes: someone other than {{ p.created_by }})<br>
+{% if can_approve %}<form method="post" action="/plans/{{ p.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve this plan</button></form>{% else %}<span class="mut">You created this plan, so another admin must approve it.</span>{% endif %}</div>{% endif %}
+{% if p.status in ('approved','proposed') %}<div class="card"><b>2. Apply</b>
+<p class="mut">Before a real apply the server owner must run <code>sh infrashield-onboard.sh enable-remediation</code> on each host. A dry run changes nothing and shows what would happen.</p>
+<form method="post" action="/plans/{{ p.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row"><div><label>Maintenance window</label><input name="window" placeholder="22:00-06:00"></div><div><label>Time zone</label><input name="tz" value="{{ tz }}"></div>
+<div><label>Canary host (first)</label><select name="canary"><option value="">automatic</option>{% for h in items|map(attribute='asset_id')|unique %}<option>{{ h }}</option>{% endfor %}</select></div><div><label>Batch size</label><input name="batch_size" type="number" value="3" min="1" max="20" style="width:70px"></div></div>
+<label>Type the plan hash to confirm: <code>{{ p.hash[:8] }}</code></label><input name="confirm_hash" size="12" autocomplete="off">
+<p><label style="font-weight:400"><input type="checkbox" name="dry_run" value="1"> Dry run only</label>
+<label style="font-weight:400"><input type="checkbox" name="force_window" value="1"> Override maintenance window</label> <input name="reason" placeholder="reason / change ticket (required to override)" size="34"></p>
+<button class="danger">Run</button></form></div>{% endif %}
+{% if rem %}<form method="post" action="/plans/{{ p.id }}/rollback" class="card row"><input type="hidden" name="csrf" value="{{ csrf }}"><b>Rollback</b><span class="mut">(remediation access must be re-enabled on the host)</span><button class="sec">Roll back applied changes</button></form>{% endif %}{% endif %}
+{% if rem %}<h2>Results</h2><table><tr><th>Time</th><th>Host</th><th>Rule</th><th>Status</th><th>Detail</th></tr>{% for r in rem %}<tr><td>{{ r.ts }}</td><td>{{ r.asset_id }}</td><td>{{ r.rule_id }}</td><td>{{ r.status }}</td><td class="mut">{{ r.detail }}</td></tr>{% endfor %}</table>
+<p>After applying, <a href="/">run a new scan</a> to confirm the findings are gone.</p>{% endif %}{% endblock %}

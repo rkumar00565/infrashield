@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{% block refresh %}{% endblock %}
+<title>InfraShield{% block title %}{% endblock %}</title>
+<style>
+:root{--bg:#fff;--fg:#1a1d21;--mut:#5f6872;--line:#e3e6ea;--card:#f7f8fa;--accent:#2b6cb0;--critical:#b42318;--high:#d9480f;--medium:#b7791f;--low:#2b6cb0;--info:#718096;--good:#2f855a}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e8eaed;--mut:#9aa3ad;--line:#2b3037;--card:#1c1f24;--accent:#63a4ff;--critical:#f97066;--high:#fb923c;--medium:#e3b341;--low:#63a4ff;--info:#9aa3ad;--good:#5fcf95}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+nav{display:flex;gap:18px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+nav a{color:var(--fg);text-decoration:none}nav b{margin-right:10px}nav .sp{flex:1}nav form{display:inline}
+main{max-width:1050px;margin:0 auto;padding:24px 20px 64px}h1{font-size:24px;margin:0 0 12px}h2{font-size:18px;margin:28px 0 8px}
+a{color:var(--accent)}.mut{color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut)}
+input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);max-width:100%}
+textarea{width:100%;font-family:ui-monospace,monospace}label{display:block;margin:10px 0 3px;font-weight:600;font-size:14px}
+button,.btn{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;display:inline-block}
+button.sec,.btn.sec{background:transparent;color:var(--accent)}button.danger{background:var(--critical);border-color:var(--critical)}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff;background:var(--info)}
+.s-critical{background:var(--critical)}.s-high{background:var(--high)}.s-medium{background:var(--medium)}.s-low{background:var(--low)}.good{background:var(--good)}
+.flash{padding:10px 14px;border-radius:6px;margin:0 0 14px}.flash.ok{background:#2f855a22;border:1px solid var(--good)}.flash.err{background:#b4231822;border:1px solid var(--critical)}
+.steps{counter-reset:s}.step{display:flex;gap:12px}.step:before{counter-increment:s;content:counter(s);flex:none;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;text-align:center;line-height:26px;font-weight:700}
+code,pre{font-family:ui-monospace,monospace;font-size:13px}pre{background:var(--card);border:1px solid var(--line);padding:10px;overflow:auto;border-radius:6px;white-space:pre-wrap;word-break:break-all}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+</style></head><body>
+{% if user %}<nav><b>InfraShield</b><a href="/">Dashboard</a><a href="/hosts/new">Add host</a><a href="/clusters/new">Add Kubernetes</a><a href="/scans">Scans</a><a href="/plans">Fixes</a><a href="/setup">Setup</a><span class="sp"></span><span class="mut">{{ user }} ({{ role }})</span>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Sign out</button></form></nav>{% endif %}
+<main>{% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}{% block body %}{% endblock %}</main></body></html>

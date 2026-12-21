@@ -12,6 +12,22 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 | **Each client server** (target) | Only `onboard.sh`, once, as root. After that InfraShield just logs in over SSH. No agent, no daemon, no open ports are added. |
 | **Kubernetes cluster** (optional) | `kubectl apply -f infrashield-rbac.yaml` once. Then add a `clusters:` entry to the inventory (section 3c). |
 
+## 0. Web UI (easiest way to use InfraShield)
+
+```bash
+uv run infrashield ui add-user alice            # prints a one-time access token; repeat for a second admin (fixes need two people)
+uv run infrashield ui add-user vic --role viewer  # read-only
+uv run infrashield ui serve                     # http://127.0.0.1:8800
+```
+In the browser: sign in with the token, then
+1. **Setup**: one click creates the SSH keys (assessment key + separate fix key).
+2. **Add host**: address and name (or paste many). The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
+3. **Add Kubernetes**: download the read-only RBAC manifest, upload a kubeconfig (stored 0600; exec plugins and insecure TLS are rejected).
+4. **Scan** from the dashboard (everything, a group, or one host/cluster); results, HTML/PDF/CSV, and "compare with previous scan" are one click.
+5. **Fix vulnerabilities**: preview the automatic fixes, create a plan, a *different* admin approves it, then apply (maintenance window, canary host, type the plan hash to confirm, dry-run option) with automatic rollback. Rollback is also a button.
+
+Security: the server binds to 127.0.0.1 only. For team access use an SSH tunnel (`ssh -L 8800:127.0.0.1:8800 operator-box`) or a TLS reverse proxy plus `--allow-host your.name`; it has no TLS of its own. Tokens are stored hashed, sessions are signed HttpOnly/SameSite=Strict cookies with CSRF tokens, there is no JavaScript, and the UI never accepts passwords, private-key text or free-text key paths. Viewers cannot change anything. The UI runs everything the CLI does, with the signed-in user recorded in the audit log (this makes four-eyes approval real). Limits: running jobs live in memory (a server restart forgets their progress page, not the results); only the built-in fixes can be applied, manual items are listed as "manual".
+
 ## 1. Install (operator machine)
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
@@ -21,7 +37,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 117 passed
+uv run pytest            # expect: 126 passed
 uv run infrashield --help
 ```
 
@@ -289,5 +305,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              117 tests
+tests/              126 tests
 ```

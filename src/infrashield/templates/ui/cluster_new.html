@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}<h1>Add a Kubernetes cluster</h1>
+<div class="card"><ol><li>Ask the cluster owner to apply the read-only role: <a href="/clusters/rbac.yaml">download manifest</a> (no access to Secrets).</li>
+<li>Get a kubeconfig for that read-only account (token or client certificate). Kubeconfigs that run local commands (exec plugins) or disable TLS verification are rejected.</li>
+<li>Upload it here. It is stored on this server with mode 0600.</li></ol></div>
+<form method="post" action="/clusters/new" enctype="multipart/form-data" class="card"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row"><div><label>Name</label><input name="id" required placeholder="prod-rke2"></div><div><label>Context (optional)</label><input name="context"></div>
+<div><label>Environment</label><select name="environment"><option>production</option><option>staging</option><option>dev</option><option>unknown</option></select></div>
+<div><label>Groups</label><input name="groups" placeholder="k8s, prod"></div></div>
+<label>Kubeconfig file</label><input type="file" name="kubeconfig" required><p><button>Add cluster</button></p></form>
+<p class="mut">RKE2 node checks (files and process flags) run over SSH: add the control-plane and worker nodes as hosts too.</p>{% endblock %}

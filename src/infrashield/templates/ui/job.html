@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block refresh %}{% if j.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
+{% block body %}<h1>{{ j.title }}</h1><p>Status: {% if j.status == 'running' %}<span class="pill">running… (page refreshes)</span>{% elif j.status == 'done' %}<span class="pill good">done</span>{% else %}<span class="pill s-critical">failed</span>{% endif %}</p>
+{% if j.log %}<pre>{{ j.log|join('\n') }}</pre>{% endif %}
+{% if j.status == 'done' and j.next %}<p><a class="btn" href="{{ j.next }}">Continue</a></p>{% elif j.status == 'failed' %}<p><a class="btn sec" href="/">Back</a></p>{% endif %}{% endblock %}

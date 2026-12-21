@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}<h1>Fix vulnerabilities from scan #{{ sid }}</h1>
+<form method="get" class="card row"><label>Impact up to</label><select name="max_impact"><option value="low" {{ 'selected' if max_impact=='low' }}>low (safe defaults)</option><option value="medium" {{ 'selected' if max_impact=='medium' }}>medium (rp_filter, ptrace, bpf, kexec…)</option></select>
+<label>Min severity</label><select name="min_severity">{% for s in ['info','low','medium','high','critical'] %}<option {{ 'selected' if s==min_severity }}>{{ s }}</option>{% endfor %}</select>
+<label>Group</label><input name="group" value="{{ group }}" size="10"><button class="sec">Update preview</button></form>
+{% for w in warnings %}<div class="flash err">{{ w }}</div>{% endfor %}
+{% if not body['items'] %}<div class="card">Nothing can be fixed automatically with these options. Findings marked “manual” need a person: PermitRootLogin, PasswordAuthentication, firewall, packages, accounts, Kubernetes.</div>
+{% else %}<div class="card"><b>{{ body['items']|length }} change(s) on {{ per_host|length }} host(s).</b> Nothing changes yet: creating a plan only saves it. A different person must approve it, then you apply it in a maintenance window. Every change is backed up and rolled back automatically if verification fails.</div>
+<table><tr><th>Host</th><th>Rule</th><th>Change</th></tr>{% for i in body['items'] %}<tr><td>{{ i.asset_id }}</td><td>{{ i.rule_id }}</td><td><code>{{ i.line }}</code></td></tr>{% endfor %}</table>
+{% if role == 'admin' %}<form method="post" action="/scans/{{ sid }}/fix"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="max_impact" value="{{ max_impact }}"><input type="hidden" name="min_severity" value="{{ min_severity }}"><input type="hidden" name="group" value="{{ group }}"><p><button>Create fix plan</button></p></form>{% endif %}{% endif %}{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block body %}<h1>Add a host</h1>
+{% if not keys_ready %}<div class="flash err">Create the SSH keys first on the <a href="/setup">Setup</a> page.</div>{% endif %}
+<div class="card"><form method="post" action="/hosts/new"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row"><div><label>Address (IP or DNS)</label><input name="host" required placeholder="10.0.0.12"></div>
+<div><label>SSH port</label><input name="port" type="number" value="22" min="1" max="65535"></div>
+<div><label>Name (optional)</label><input name="id" placeholder="web-prod-01"></div></div>
+<div class="row"><div><label>Environment</label><select name="environment"><option>production</option><option>staging</option><option>dev</option><option>unknown</option></select></div>
+<div><label>Groups (comma separated)</label><input name="groups" placeholder="web, prod"></div></div>
+<p><button>Add host</button></p></form>
+<p class="mut">Next you will get an onboarding script for the server owner, then pin the server's host key and test the connection.</p></div>
+<h2>Add many hosts</h2><form method="post" action="/hosts/import" class="card"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Format</label><select name="fmt"><option value="lines">One host per line (host or host:port)</option><option value="csv">CSV</option><option value="yaml">YAML</option></select>
+<label>Paste</label><textarea name="text" rows="6" placeholder="10.0.0.12&#10;10.0.0.13:2222"></textarea><p><button>Import</button></p></form>{% endblock %}

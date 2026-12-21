@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block body %}<h1>{{ a.id }} <span class="mut">{{ a.host }}:{{ a.port }}</span></h1>
+<div class="steps">
+<div class="card step"><div><b>Onboard the server</b> <span class="mut">(the server owner runs this once, as root)</span><br>
+{% if keys_ready %}<a class="btn sec" href="/hosts/{{ a.id }}/onboard.sh">Download onboarding script</a>
+<a class="btn sec" href="/hosts/{{ a.id }}/onboard.sh?remediation=1">…with fix support</a>
+<p class="mut">Send it to the server owner to review. They run <code>sh infrashield-onboard.sh install</code> and send you the host key fingerprint it prints. “With fix support” adds a separate switch, <code>enable-remediation</code>, that stays off until they turn it on.</p>
+{% else %}<a href="/setup">Create SSH keys first</a>{% endif %}</div></div>
+<div class="card step"><div><b>Pin the server's host key</b> {% if a.host_key %}<span class="pill good">pinned</span> <code>{{ a.host_key_fingerprint }}</code>{% endif %}<br>
+{% if pending and pending.host == a.id %}
+<p>The server offers: <code>{{ pending.fp }}</code><br>Compare it with the fingerprint the server owner sent you. Only continue if they match exactly.</p>
+{% if role == 'admin' %}<form method="post" action="/hosts/{{ a.id }}/pin"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fingerprint" value="{{ pending.fp }}">
+<label style="font-weight:400"><input type="checkbox" name="verified" value="1"> I compared this fingerprint with the one from the server owner</label>
+{% if a.host_key %}<label style="font-weight:400"><input type="checkbox" name="replace" value="1"> Replace the existing pinned key (it changed)</label>{% endif %}
+<button>Pin this key</button></form>{% endif %}
+{% elif role == 'admin' %}<form method="post" action="/hosts/{{ a.id }}/hostkey"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">{{ 'Re-check host key' if a.host_key else 'Fetch host key' }}</button></form>{% endif %}</div></div>
+<div class="card step"><div><b>Test the connection</b><br>{% if role == 'admin' %}<form method="post" action="/hosts/{{ a.id }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Test connection</button></form>{% endif %}</div></div>
+<div class="card step"><div><b>Scan</b><br>{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ a.id }}"><button>Scan this host</button></form>{% endif %}</div></div></div>
+{% if findings %}<h2>Failing checks in scan #{{ latest }}</h2><table><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Actual</th></tr>
+{% for f in findings %}<tr><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td class="mut">{{ f.actual[:160] }}</td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}

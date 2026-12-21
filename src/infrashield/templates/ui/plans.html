@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block body %}<h1>Fix plans</h1><table><tr><th>Plan</th><th>Status</th><th>Created by</th><th>Approved by</th><th>Created</th></tr>
+{% for p in plans %}<tr><td><a href="/plans/{{ p.id }}">{{ p.id }}</a></td><td>{{ p.status }}</td><td>{{ p.created_by }}</td><td>{{ p.approved_by or '-' }}</td><td>{{ p.created_at }}</td></tr>{% endfor %}</table>{% endblock %}

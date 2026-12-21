@@ -1,0 +1,592 @@
+"""Web UI: add hosts and clusters, scan, review findings, plan/approve/apply fixes.
+
+Security model (internal tool):
+  * binds to 127.0.0.1 by default; Host header allow-list (DNS-rebinding defence); no TLS of its own, so
+    for team access use an SSH tunnel or a TLS reverse proxy and pass --allow-host.
+  * users are created on the server (`ui add-user`); a user signs in with a random token that is shown once
+    and stored only as a SHA-256 hash. Roles: admin (everything) and viewer (read-only).
+  * signed HttpOnly SameSite=Strict session cookie + per-session CSRF token on every POST; login throttling.
+  * strict CSP, no JavaScript, all data autoescaped; downloads are served as attachments.
+  * the UI never accepts a password, private key text, or a free-text key path: it uses keys it generated
+    (.infrashield/keys) and kubeconfigs uploaded into .infrashield/kubeconfigs (0600).
+  * host keys are only pinned after the user confirms the fingerprint, which is re-fetched and compared.
+  * fixing uses the same hash-pinned, four-eyes plans as the CLI; the creator cannot approve their own plan.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from jinja2 import Environment, PackageLoader, select_autoescape
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import compare as comparing, connectivity, engine, export, hardening, inventory, k8s, keys, onboarding
+from . import report as reporting, schedule as schedule_mod
+from .models import Asset, Cluster, Status
+from .store import Store
+
+env = Environment(loader=PackageLoader("infrashield", "templates/ui"), autoescape=select_autoescape(["html"]))
+SEV = ["critical", "high", "medium", "low", "info"]
+USERS_SCHEMA = "CREATE TABLE IF NOT EXISTS ui_users (name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, role TEXT NOT NULL);"
+CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+
+
+# ---------------------------------------------------------------- users
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def add_user(store: Store, name: str, role: str = "admin") -> str:
+    """Create or reset a user; returns the token (shown once, only its hash is stored)."""
+    if role not in ("admin", "viewer"):
+        raise ValueError("role must be admin or viewer")
+    if not name or not all(c.isalnum() or c in "-_." for c in name) or len(name) > 40:
+        raise ValueError("user name: letters, digits, - _ . (max 40)")
+    token = secrets.token_urlsafe(32)
+    store.db.executescript(USERS_SCHEMA)
+    with store.db:
+        store.db.execute("INSERT OR REPLACE INTO ui_users VALUES(?,?,?)", (name, _hash(token), role))
+    store.audit("cli", "ui.user", f"{name} {role}")
+    return token
+
+
+def list_users(store: Store) -> list[dict]:
+    store.db.executescript(USERS_SCHEMA)
+    return [dict(r) for r in store.db.execute("SELECT name, role FROM ui_users ORDER BY name")]
+
+
+def remove_user(store: Store, name: str) -> bool:
+    store.db.executescript(USERS_SCHEMA)
+    with store.db:
+        n = store.db.execute("DELETE FROM ui_users WHERE name=?", (name,)).rowcount
+    store.audit("cli", "ui.user.remove", name)
+    return bool(n)
+
+
+def _parse_lines(text: str) -> inventory.ImportResult:
+    """One host per line: `host` or `host:port` (lines starting with # are ignored)."""
+    res = inventory.ImportResult()
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        host, _, port = line.partition(":")
+        try:
+            res.assets.append(Asset(id=host.replace(":", "-"), host=host, port=int(port) if port else 22))
+        except ValueError as e:
+            res.rejected.append((f"line {n}", str(e)))
+    return res
+
+
+# ---------------------------------------------------------------- background jobs
+class Jobs:
+    def __init__(self):
+        self.items: dict[str, dict] = {}
+        self.lock = threading.Lock()
+
+    def start(self, title: str, user: str, fn) -> str:
+        jid = secrets.token_hex(6)
+        job = {"id": jid, "title": title, "user": user, "status": "running", "log": [], "next": None, "started": time.time()}
+        with self.lock:
+            self.items[jid] = job
+            for old in sorted(self.items, key=lambda k: self.items[k]["started"])[:-100]:
+                self.items.pop(old, None)
+
+        def run():
+            try:
+                job["next"] = fn(job["log"])
+                job["status"] = "done"
+            except Exception as e:  # shown to the operator; never crashes the server
+                job["log"].append(f"{type(e).__name__}: {e}")
+                job["status"] = "failed"
+        threading.Thread(target=run, daemon=True).start()
+        return jid
+
+
+class Throttle:
+    def __init__(self, limit=8, window=300):
+        self.limit, self.window, self.hits = limit, window, defaultdict(deque)
+
+    def blocked(self, key: str) -> bool:
+        q = self.hits[key]
+        while q and q[0] < time.time() - self.window:
+            q.popleft()
+        return len(q) >= self.limit
+
+    def fail(self, key: str) -> None:
+        self.hits[key].append(time.time())
+
+
+# ---------------------------------------------------------------- app
+def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False) -> FastAPI:
+    db_path = Path(db_path)
+    state = db_path.parent
+    keydir, kubedir = state / "keys", state / "kubeconfigs"
+    state.mkdir(parents=True, exist_ok=True)
+    secret_file = state / "ui_secret"
+    if not secret_file.exists():
+        fd = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secrets.token_hex(32))
+    secret = secret_file.read_text().strip()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="infrashield", same_site="strict",
+                       https_only=False, max_age=8 * 3600)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver", *(allowed_hosts or [])])
+    jobs, throttle = Jobs(), Throttle()
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["Content-Security-Policy"] = CSP
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    def store() -> Store:
+        s = Store(db_path)
+        s.db.executescript(USERS_SCHEMA)
+        return s
+
+    def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
+        sess = request.session
+        html = env.get_template(name).render(user=sess.get("user"), role=sess.get("role"), csrf=sess.get("csrf", ""),
+                                             flash=sess.pop("flash", None), **ctx)
+        return HTMLResponse(html, status_code=status)
+
+    def flash(request: Request, msg: str, kind: str = "ok") -> None:
+        request.session["flash"] = {"msg": msg, "kind": kind}
+
+    def go(url: str) -> RedirectResponse:
+        return RedirectResponse(url, status_code=303)
+
+    class NeedLogin(Exception):
+        pass
+
+    @app.exception_handler(NeedLogin)
+    async def _login_redirect(request, exc):
+        return go("/login")
+
+    def viewer(request: Request) -> str:
+        u = request.session.get("user")
+        if not u:
+            raise NeedLogin()
+        return u
+
+    def admin(request: Request, csrf: str = Form("")) -> str:
+        u = viewer(request)
+        if request.session.get("role") != "admin":
+            raise HTTPException(403, "read-only account")
+        if not csrf or not hmac.compare_digest(csrf, request.session.get("csrf", "")):
+            raise HTTPException(403, "bad CSRF token; reload the page")
+        return u
+
+    def ready_assets(s: Store):
+        return s.list_assets()
+
+    # ------------------------------------------------ login
+    @app.get("/login")
+    def login_page(request: Request):
+        return page(request, "login.html")
+
+    @app.post("/login")
+    def login(request: Request, token: str = Form("")):
+        ip = request.client.host if request.client else "?"
+        if throttle.blocked(ip):
+            return page(request, "login.html", 429, error="Too many failed attempts; wait a few minutes.")
+        s = store()
+        row = s.db.execute("SELECT name, role FROM ui_users WHERE token_hash=?", (_hash(token.strip()),)).fetchone()
+        if not row:
+            throttle.fail(ip)
+            s.audit("ui", "login.fail", ip)
+            return page(request, "login.html", 401, error="Invalid token.")
+        request.session.clear()
+        request.session.update(user=row["name"], role=row["role"], csrf=secrets.token_urlsafe(24))
+        s.audit(row["name"], "login", ip)
+        return go("/")
+
+    @app.post("/logout")
+    def logout(request: Request, user: str = Depends(viewer)):
+        request.session.clear()
+        return go("/login")
+
+    # ------------------------------------------------ dashboard
+    @app.get("/")
+    def dashboard(request: Request, user: str = Depends(viewer)):
+        s = store()
+        scans = s.list_scans()
+        latest = scans[0]["id"] if scans else None
+        by_asset: dict[str, dict] = {}
+        if latest:
+            for h in s.scan_hosts(latest):
+                by_asset[h["asset_id"]] = {"reachable": bool(h["reachable"]), "fails": 0, "worst": None, "detail": h.get("detail", "")}
+            for f in s.findings(latest):
+                if f.status == Status.FAIL and f.asset_id in by_asset:
+                    d = by_asset[f.asset_id]
+                    d["fails"] += 1
+                    if d["worst"] is None or SEV.index(f.severity.value) < SEV.index(d["worst"]):
+                        d["worst"] = f.severity.value
+        rows = [{"kind": "host", "id": a.id, "address": f"{a.host}:{a.port}", "env": a.environment, "groups": a.groups,
+                 "pinned": bool(a.host_key), "scan": by_asset.get(a.id)} for a in s.list_assets()]
+        rows += [{"kind": "cluster", "id": c.id, "address": c.context or "default context", "env": c.environment,
+                  "groups": c.groups, "pinned": True, "scan": by_asset.get(c.id)} for c in s.list_clusters()]
+        groups = sorted({g for r in rows for g in r["groups"]})
+        return page(request, "dashboard.html", rows=rows, latest=latest, groups=groups, plans=_plans(s)[:5],
+                    keys_ready=(keydir / "id_ed25519.pub").exists(), jobs=list(jobs.items.values())[-3:])
+
+    # ------------------------------------------------ setup (keys)
+    @app.get("/setup")
+    def setup(request: Request, user: str = Depends(viewer)):
+        return page(request, "setup.html", have=(keydir / "id_ed25519.pub").exists(), have_fix=(keydir / "fix_ed25519.pub").exists(),
+                    pub=_read(keydir / "id_ed25519.pub"), fix_pub=_read(keydir / "fix_ed25519.pub"))
+
+    @app.post("/setup/keys")
+    def setup_keys(request: Request, user: str = Depends(admin)):
+        made = []
+        for fname, comment in (("id_ed25519", "infrashield"), ("fix_ed25519", "infrashield-fix")):
+            if not (keydir / fname).exists():
+                keys.generate_keypair(keydir / fname, comment)
+                made.append(fname)
+        store().audit(user, "keys.create", ",".join(made) or "none")
+        flash(request, "Keys created." if made else "Keys already exist; nothing changed.")
+        return go("/setup")
+
+    def _read(p: Path) -> str:
+        return p.read_text().strip() if p.exists() else ""
+
+    # ------------------------------------------------ hosts
+    @app.get("/hosts/new")
+    def host_new(request: Request, user: str = Depends(viewer)):
+        return page(request, "host_new.html", keys_ready=(keydir / "id_ed25519.pub").exists())
+
+    @app.post("/hosts/new")
+    def host_create(request: Request, user: str = Depends(admin), id: str = Form(""), host: str = Form(""),
+                    port: int = Form(22), environment: str = Form("unknown"), groups: str = Form("")):
+        if not (keydir / "id_ed25519").exists():
+            flash(request, "Create the InfraShield keys first (Setup).", "err")
+            return go("/setup")
+        s = store()
+        try:
+            a = Asset(id=id.strip() or host.strip().replace(":", "-"), host=host.strip(), port=port, environment=environment.strip() or "unknown",
+                      groups=[g.strip() for g in groups.split(",") if g.strip()], key_path=str(keydir / "id_ed25519"),
+                      fix_key_path=str(keydir / "fix_ed25519") if (keydir / "fix_ed25519").exists() else None)
+            if s.get_asset(a.id):
+                raise ValueError(f"host '{a.id}' already exists")
+        except ValueError as e:
+            flash(request, f"Cannot add host: {e}", "err")
+            return go("/hosts/new")
+        s.upsert_asset(a)
+        s.audit(user, "host.add", a.id)
+        return go(f"/hosts/{a.id}")
+
+    @app.post("/hosts/import")
+    def host_import(request: Request, user: str = Depends(admin), text: str = Form(""), fmt: str = Form("txt")):
+        if not (keydir / "id_ed25519").exists():
+            flash(request, "Create the InfraShield keys first (Setup).", "err")
+            return go("/setup")
+        parse = {"lines": _parse_lines, "csv": inventory.parse_csv, "yaml": inventory.parse_yaml}.get(fmt)
+        if not parse or len(text) > 200_000:
+            flash(request, "Unsupported format or input too large.", "err")
+            return go("/hosts/new")
+        try:
+            res = parse(text)
+        except Exception as e:
+            flash(request, f"Could not parse: {type(e).__name__}: {e}", "err")
+            return go("/hosts/new")
+        s = store()
+        added = 0
+        for a in res.assets:
+            if s.get_asset(a.id):
+                continue
+            a.key_path = str(keydir / "id_ed25519")
+            a.auth = "key"
+            a.fix_key_path = str(keydir / "fix_ed25519") if (keydir / "fix_ed25519").exists() else None
+            s.upsert_asset(a)
+            added += 1
+        s.audit(user, "host.import", f"{added} added")
+        errs = [f"{a}: {b}" for a, b in res.rejected]
+        flash(request, f"Imported {added} host(s)." + (f" {len(errs)} line(s) skipped: {'; '.join(map(str, errs[:3]))}" if errs else ""),
+              "ok" if added else "err")
+        return go("/")
+
+    def get_host(s: Store, host_id: str) -> Asset:
+        a = s.get_asset(host_id)
+        if not a:
+            raise HTTPException(404, "unknown host")
+        return a
+
+    @app.get("/hosts/{host_id}")
+    def host_detail(request: Request, host_id: str, user: str = Depends(viewer)):
+        s = store()
+        a = get_host(s, host_id)
+        scans = s.list_scans()
+        fl = []
+        if scans:
+            fl = sorted((f for f in s.findings(scans[0]["id"]) if f.asset_id == a.id and f.status == Status.FAIL),
+                        key=lambda f: (SEV.index(f.severity.value), f.rule_id))
+        return page(request, "host_detail.html", a=a, findings=fl, latest=scans[0]["id"] if scans else None,
+                    keys_ready=(keydir / "id_ed25519.pub").exists(), pending=request.session.pop("pending_key", None))
+
+    @app.get("/hosts/{host_id}/onboard.sh")
+    def host_script(host_id: str, user: str = Depends(viewer), remediation: int = 0):
+        s = store()
+        get_host(s, host_id)
+        pub = _read(keydir / "id_ed25519.pub")
+        if not pub:
+            raise HTTPException(409, "create keys first")
+        fix = _read(keydir / "fix_ed25519.pub") if remediation else None
+        text = onboarding.render_script(pub, fix_pubkey=fix or None)
+        return Response(text, media_type="text/x-shellscript", headers={"Content-Disposition": 'attachment; filename="infrashield-onboard.sh"'})
+
+    @app.post("/hosts/{host_id}/hostkey")
+    def host_fetch_key(request: Request, host_id: str, user: str = Depends(admin)):
+        s = store()
+        a = get_host(s, host_id)
+        try:
+            pub, fp = asyncio.run(connectivity.fetch_host_key(a.host, a.port))
+        except Exception as e:
+            flash(request, f"Could not reach {a.host}:{a.port}: {type(e).__name__}: {e}", "err")
+            return go(f"/hosts/{host_id}")
+        request.session["pending_key"] = {"host": host_id, "fp": fp}
+        return go(f"/hosts/{host_id}")
+
+    @app.post("/hosts/{host_id}/pin")
+    def host_pin(request: Request, host_id: str, user: str = Depends(admin), fingerprint: str = Form(""),
+                 verified: str = Form(""), replace: str = Form("")):
+        s = store()
+        a = get_host(s, host_id)
+        if not verified:
+            flash(request, "Tick the box to confirm you verified the fingerprint.", "err")
+            return go(f"/hosts/{host_id}")
+        try:
+            pub, fp = asyncio.run(connectivity.fetch_host_key(a.host, a.port))
+        except Exception as e:
+            flash(request, f"Could not reach host: {type(e).__name__}: {e}", "err")
+            return go(f"/hosts/{host_id}")
+        if fp != fingerprint.strip():
+            flash(request, f"The host now offers {fp}, which is not the fingerprint you confirmed. Nothing was pinned.", "err")
+            return go(f"/hosts/{host_id}")
+        if a.host_key and a.host_key != pub and not replace:
+            flash(request, "This host's key CHANGED. That can mean a reinstall or an attack. Tick 'replace' only if you know why.", "err")
+            return go(f"/hosts/{host_id}")
+        a.host_key, a.host_key_fingerprint = pub, fp
+        s.upsert_asset(a)
+        s.audit(user, "host_key.pin", f"{a.id} {fp}")
+        flash(request, f"Pinned {fp}.")
+        return go(f"/hosts/{host_id}")
+
+    @app.post("/hosts/{host_id}/test")
+    def host_test(request: Request, host_id: str, user: str = Depends(admin)):
+        s = store()
+        a = get_host(s, host_id)
+        v = asyncio.run(connectivity.validate(a))
+        flash(request, ("Connected: " if v.ok else "Failed: ") + v.detail, "ok" if v.ok else "err")
+        return go(f"/hosts/{host_id}")
+
+    # ------------------------------------------------ clusters
+    @app.get("/clusters/new")
+    def cluster_new(request: Request, user: str = Depends(viewer)):
+        return page(request, "cluster_new.html")
+
+    @app.get("/clusters/rbac.yaml")
+    def rbac(user: str = Depends(viewer)):
+        return Response(onboarding.K8S_RBAC, media_type="text/yaml", headers={"Content-Disposition": 'attachment; filename="infrashield-rbac.yaml"'})
+
+    @app.post("/clusters/new")
+    async def cluster_create(request: Request, user: str = Depends(admin), id: str = Form(""), context: str = Form(""),
+                             environment: str = Form("unknown"), groups: str = Form(""), kubeconfig: UploadFile = File(...)):
+        data = await kubeconfig.read(1_000_001)
+        s = store()
+        try:
+            c = Cluster(id=id.strip(), kubeconfig="x", context=context.strip() or None, environment=environment.strip() or "unknown",
+                        groups=[g.strip() for g in groups.split(",") if g.strip()])
+            if len(data) > 1_000_000 or not data.strip():
+                raise ValueError("kubeconfig is empty or too large")
+            if any(x.id == c.id for x in s.list_clusters()):
+                raise ValueError(f"cluster '{c.id}' already exists")
+            kubedir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = kubedir / f"{c.id}.yaml"
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            try:
+                k8s.validate_kubeconfig(path, c.context)
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
+            c.kubeconfig = str(path)
+        except Exception as e:
+            flash(request, f"Cannot add cluster: {e}", "err")
+            return go("/clusters/new")
+        s.upsert_cluster(c)
+        s.audit(user, "cluster.add", c.id)
+        flash(request, f"Cluster {c.id} added. Use 'Scan' to test the connection.")
+        return go("/")
+
+    # ------------------------------------------------ scanning
+    @app.post("/scan")
+    def scan_start(request: Request, user: str = Depends(admin), group: str = Form(""), only: str = Form("")):
+        s = store()
+        if not s.list_assets() and not s.list_clusters():
+            flash(request, "Add a host or cluster first.", "err")
+            return go("/")
+        label = only or group or "everything"
+
+        def work(log):
+            st = Store(db_path)
+            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "", only or None)
+            st.audit(user, "scan.ui", f"scan {sid} {label}")
+            log.append(f"Scan {sid} finished" + (f"; {down} unreachable" if down else ""))
+            return f"/scans/{sid}"
+        return go(f"/jobs/{jobs.start(f'Scan {label}', user, work)}")
+
+    @app.get("/jobs/{jid}")
+    def job_page(request: Request, jid: str, user: str = Depends(viewer)):
+        j = jobs.items.get(jid)
+        if not j:
+            raise HTTPException(404, "unknown or expired job")
+        return page(request, "job.html", j=j)
+
+    @app.get("/scans")
+    def scans_page(request: Request, user: str = Depends(viewer)):
+        return page(request, "scans.html", scans=store().list_scans())
+
+    @app.get("/scans/{sid}")
+    def scan_page(request: Request, sid: int, user: str = Depends(viewer), status: str = "FAIL"):
+        s = store()
+        sc = s.get_scan(sid)
+        if not sc:
+            raise HTTPException(404, "unknown scan")
+        fl = [f for f in s.findings(sid) if status == "ALL" or f.status.value == status]
+        fl.sort(key=lambda f: (SEV.index(f.severity.value), f.asset_id, f.rule_id))
+        fixable = set(hardening.load_fixes())
+        prev = [x["id"] for x in s.list_scans() if x["id"] < sid][:1]
+        return page(request, "scan.html", sc=sc, findings=fl[:1000], total=len(fl), hosts=s.scan_hosts(sid), fixable=fixable,
+                    flt=status, prev=prev[0] if prev else None)
+
+    @app.get("/scans/{sid}/report.html")
+    def scan_report(sid: int, user: str = Depends(viewer)):
+        return _download(lambda: reporting.render(store(), sid), "text/html", f"infrashield-scan-{sid}.html")
+
+    @app.get("/scans/{sid}/findings.csv")
+    def scan_csv(sid: int, user: str = Depends(viewer)):
+        return _download(lambda: export.findings_csv(store(), sid), "text/csv", f"infrashield-scan-{sid}.csv")
+
+    @app.get("/scans/{sid}/report.pdf")
+    def scan_pdf(sid: int, user: str = Depends(viewer)):
+        return _download(lambda: export.scan_pdf(store(), sid), "application/pdf", f"infrashield-scan-{sid}.pdf")
+
+    @app.get("/compare")
+    def compare_page(a: int, b: int, user: str = Depends(viewer)):
+        def render():
+            s = store()
+            return comparing.render_html(s, comparing.compare(s, a, b))
+        return _download(render, "text/html", f"infrashield-compare-{a}-{b}.html")
+
+    def _download(fn, mime: str, name: str):
+        try:
+            body = fn()
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from None
+        return Response(body, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    # ------------------------------------------------ fixing
+    def _plans(s: Store) -> list[dict]:
+        rows = s.db.execute("SELECT id, status, created_by, approved_by, created_at FROM plans ORDER BY rowid DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    @app.get("/scans/{sid}/fix")
+    def fix_preview(request: Request, sid: int, user: str = Depends(viewer), max_impact: str = "low", min_severity: str = "info",
+                    group: str = ""):
+        s = store()
+        if not s.get_scan(sid):
+            raise HTTPException(404, "unknown scan")
+        if max_impact not in hardening.IMPACT_ORDER or min_severity not in SEV:
+            raise HTTPException(400, "bad option")
+        body, warnings = hardening.build_plan(s, sid, group=group or None, max_impact=max_impact, min_severity=min_severity)
+        per_host: dict[str, int] = {}
+        for i in body["items"]:
+            per_host[i["asset_id"]] = per_host.get(i["asset_id"], 0) + 1
+        return page(request, "fix_preview.html", sid=sid, body=body, warnings=warnings, per_host=per_host, max_impact=max_impact,
+                    min_severity=min_severity, group=group, hash=hardening.canonical_hash(body) if body["items"] else "")
+
+    @app.post("/scans/{sid}/fix")
+    def fix_create(request: Request, sid: int, user: str = Depends(admin), max_impact: str = Form("low"),
+                   min_severity: str = Form("info"), group: str = Form("")):
+        s = store()
+        try:
+            body, _ = hardening.build_plan(s, sid, group=group or None, max_impact=max_impact, min_severity=min_severity)
+            plan = hardening.create_plan(s, body, user)
+        except ValueError as e:
+            flash(request, str(e), "err")
+            return go(f"/scans/{sid}")
+        return go(f"/plans/{plan['id']}")
+
+    @app.get("/plans")
+    def plans_page(request: Request, user: str = Depends(viewer)):
+        return page(request, "plans.html", plans=_plans(store()))
+
+    @app.get("/plans/{pid}")
+    def plan_page(request: Request, pid: str, user: str = Depends(viewer)):
+        import json
+        s = store()
+        p = s.get_plan(pid)
+        if not p:
+            raise HTTPException(404, "unknown plan")
+        body = json.loads(p["body"])
+        return page(request, "plan.html", p=p, body=body, items=body["items"], rem=s.remediations(pid),
+                    can_approve=(p["created_by"] != user or allow_self_approve) and p["status"] in ("proposed", "approved"),
+                    tz=os.environ.get("INFRASHIELD_TZ", "UTC"))
+
+    @app.post("/plans/{pid}/approve")
+    def plan_approve(request: Request, pid: str, user: str = Depends(admin)):
+        try:
+            hardening.approve_plan(store(), pid, user, allow_self=allow_self_approve)
+            flash(request, "Approved. The approval is valid for 24 hours.")
+        except ValueError as e:
+            flash(request, str(e), "err")
+        return go(f"/plans/{pid}")
+
+    @app.post("/plans/{pid}/apply")
+    def plan_apply(request: Request, pid: str, user: str = Depends(admin), confirm_hash: str = Form(""), window: str = Form(""),
+                   tz: str = Form("UTC"), dry_run: str = Form(""), canary: str = Form(""), batch_size: int = Form(3),
+                   force_window: str = Form(""), reason: str = Form("")):
+        s = store()
+        if not s.get_plan(pid):
+            raise HTTPException(404, "unknown plan")
+
+        def work(log):
+            st = Store(db_path)
+            reports = asyncio.run(hardening.apply_plan(
+                st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, expect_hash=confirm_hash.strip(), window=window.strip() or None,
+                tz=tz.strip() or "UTC", force_window=bool(force_window), reason=reason.strip(), dry_run=bool(dry_run),
+                batch_size=max(1, min(batch_size, 20)), canary=canary.strip() or None))
+            for r in reports:
+                log.append(f"{r.asset_id}: {r.status} {r.detail}")
+                for i in r.items:
+                    log.append(f"    {i.rule_id}: {i.status} {i.detail}")
+            return f"/plans/{pid}"
+        return go(f"/jobs/{jobs.start(('Dry run ' if dry_run else 'Apply ') + pid, user, work)}")
+
+    @app.post("/plans/{pid}/rollback")
+    def plan_rollback(request: Request, pid: str, user: str = Depends(admin), asset: str = Form("")):
+        def work(log):
+            st = Store(db_path)
+            for r in asyncio.run(hardening.rollback_plan(st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, asset_id=asset or None)):
+                log.append(f"{r.asset_id}: {r.status} {r.detail}")
+            return f"/plans/{pid}"
+        return go(f"/jobs/{jobs.start('Rollback ' + pid, user, work)}")
+
+    return app
