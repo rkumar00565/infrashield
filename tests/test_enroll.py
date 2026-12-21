@@ -187,3 +187,28 @@ def test_detect_mode_changes_nothing(env, tmp_path):
     p.write_text(text)
     r = subprocess.run(["sh", str(p), "detect"], capture_output=True, text=True)
     assert "what was detected" in r.stdout and "nothing was changed" in r.stdout.lower() and r.returncode == 0
+
+
+def test_offline_bundle_mode_writes_file_and_sends_nothing(env, tmp_path):
+    import json
+    db, c, s, hl, fp, mp = env
+    text, token = make_script(c)
+    script = tmp_path / "s.sh"
+    script.write_text(text)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "id").write_text('#!/bin/sh\n[ "$1" = "-u" ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n')
+    (shim / "sh").write_text('#!/bin/sh\ncase "$1" in *onboard.sh) exit 0;; esac\nexec /bin/sh "$@"\n')
+    for f in shim.iterdir():
+        f.chmod(0o755)
+    out = tmp_path / "bundle.json"
+    import os
+    r = subprocess.run(["/bin/sh", str(script), "-y"], capture_output=True, text=True, timeout=60,
+                       env={"PATH": f"{shim}:/usr/bin:/bin", "INFRASHIELD_ADDRESS": "10.7.7.7", "INFRASHIELD_BUNDLE": str(out)})
+    assert r.returncode == 0 and "Offline mode" in r.stdout, r.stdout + r.stderr
+    assert oct(os.stat(out).st_mode & 0o777) == "0o600"
+    body = json.loads(out.read_text())
+    assert body["address"] == "10.7.7.7" and body["host_keys"] and body["k8s"] is None
+    assert token not in out.read_text()                                        # the bundle never contains the enrollment token
+    assert s.get_asset("web-01") is None and s.db.execute("SELECT used_at FROM enroll_tokens").fetchone()["used_at"] is None
+    assert enroll_call(c, token, hl, **{k: body[k] for k in ("hostname", "address", "port", "host_keys")}).status_code == 200   # and it can be submitted later

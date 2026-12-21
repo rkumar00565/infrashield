@@ -342,3 +342,8 @@ the address and only pins a host key that the host itself reported; a mismatch r
 server cannot reach the host, the reported key is pinned and flagged unverified. Bad tokens are throttled and audited. The script
 sends no passwords and creates no remediation (write) access. Behind a reverse proxy start the UI with `--allow-host your.domain`.
 Set `INFRASHIELD_ADDRESS` when the auto-detected address is not the one InfraShield should use, `INFRASHIELD_CACERT` for a private CA.
+
+Offline enrollment: if the target cannot reach InfraShield (for example `AllowTcpForwarding no` blocks tunnels and there is no route),
+run the script with `INFRASHIELD_BUNDLE=/tmp/bundle.json`. It does everything except the HTTP call and writes the data to that
+file (mode 0600, holds the read-only Kubernetes token). Copy it to a machine that can reach InfraShield and submit it with the
+script's one-time token: `curl -H 'Authorization: Bearer <token>' --data-binary @bundle.json https://shield/api/enroll`; then delete the file.

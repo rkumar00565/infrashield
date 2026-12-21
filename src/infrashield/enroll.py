@@ -164,6 +164,8 @@ SCRIPT = r'''#!/bin/sh
 #             and a time-limited token (default 30 days; INFRASHIELD_K8S_TOKEN_HOURS to change).
 #   3. ENROLL Sends the address, SSH port, public host keys and (if found) the read-only kubeconfig to
 #             @@ENROLL_URL@@ using a ONE-TIME token. No password is sent or stored anywhere.
+# Offline: if this server cannot reach InfraShield, set INFRASHIELD_BUNDLE=/path/file.json; the data is
+# written to that file instead of being sent, and you submit it from a machine that can.
 # It never changes SSH settings, opens ports or installs scanner software.
 set -eu
 
@@ -285,11 +287,13 @@ say "  InfraShield      : $ENROLL_URL"
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo sh $0)"
 command -v curl >/dev/null 2>&1 || die "curl is required"
-case "$ENROLL_URL" in
-  https://*) ;;
-  http://localhost*|http://127.0.0.1*|http://\[::1\]*) ;;
-  *) die "the enrollment URL must be https" ;;
-esac
+if [ -z "${INFRASHIELD_BUNDLE:-}" ]; then
+  case "$ENROLL_URL" in
+    https://*) ;;
+    http://localhost*|http://127.0.0.1*|http://\[::1\]*) ;;
+    *) die "the enrollment URL must be https" ;;
+  esac
+fi
 
 if [ "$YES" != 1 ]; then
   [ -r /dev/tty ] || die "no terminal for the question; re-run with -y"
@@ -348,6 +352,13 @@ for k in $(printf '%s\n' "$KEYS" | tr ' ' '#'); do
 done
 HN_JSON="$(printf '%s' "$HOSTNAME_" | json_str)"
 printf '{"hostname":"%s","address":"%s","port":%s,"host_keys":[%s],"k8s":%s}' "$HN_JSON" "$ADDRESS" "$PORT" "$KEYS_JSON" "$KUBE_JSON" > "$TMP/body.json"
+if [ -n "${INFRASHIELD_BUNDLE:-}" ]; then
+  ( umask 077; cp "$TMP/body.json" "$INFRASHIELD_BUNDLE" )
+  say "      Offline mode: wrote $INFRASHIELD_BUNDLE (it holds the read-only Kubernetes token; delete it after use)."
+  say "      Copy it to a machine that can reach InfraShield and send it with the same one-time token:"
+  say "        curl -H 'Authorization: Bearer <token from this script>' --data-binary @FILE $ENROLL_URL/api/enroll"
+  exit 0
+fi
 CACERT_OPT=""
 [ -n "${INFRASHIELD_CACERT:-}" ] && CACERT_OPT="--cacert $INFRASHIELD_CACERT"
 set +e
