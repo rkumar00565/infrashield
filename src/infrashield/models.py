@@ -83,6 +83,7 @@ class Cluster(BaseModel):
     context: str | None = None
     environment: str = "unknown"
     groups: list[str] = Field(default_factory=list)
+    fix_kubeconfig: str | None = None  # optional separate WRITE credential, only used by the Kubernetes fix flow
 
     @field_validator("id")
     @classmethod

@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS assets (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS k8s_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cluster_id TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  proposal_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  before TEXT NOT NULL,
+  status TEXT NOT NULL,
+  ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
 CREATE TABLE IF NOT EXISTS clusters (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
@@ -109,6 +119,23 @@ class Store:
     def delete_asset(self, asset_id: str) -> bool:
         with self.db:
             return self.db.execute("DELETE FROM assets WHERE id=?", (asset_id,)).rowcount > 0
+
+    def record_k8s_change(self, cluster_id: str, actor: str, key: str, title: str, before: dict, status: str) -> int:
+        import json
+        with self.db:
+            return self.db.execute("INSERT INTO k8s_changes(cluster_id, actor, proposal_key, title, before, status) VALUES(?,?,?,?,?,?)",
+                                   (cluster_id, actor, key, title, json.dumps(before), status)).lastrowid
+
+    def set_k8s_change_status(self, change_id: int, status: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE k8s_changes SET status=? WHERE id=?", (status, change_id))
+
+    def k8s_changes(self, cluster_id: str, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM k8s_changes WHERE cluster_id=? ORDER BY id DESC LIMIT ?", (cluster_id, limit))]
+
+    def get_k8s_change(self, change_id: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM k8s_changes WHERE id=?", (change_id,)).fetchone()
+        return dict(r) if r else None
 
     def delete_cluster(self, cluster_id: str) -> bool:
         with self.db:

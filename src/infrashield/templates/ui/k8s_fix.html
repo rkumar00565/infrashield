@@ -1,0 +1,51 @@
+{% extends "base.html" %}{% block title %} · Fix {{ c.id }}{% endblock %}{% block body %}
+<h1>Fix Kubernetes · {{ c.id }}</h1>
+<div class="tip">Every fix is checked before it is made. <b>Safe</b> = nothing running depends on it. <b>Needs your OK</b> = it could affect an application, so the risk is explained and you decide. <b>Blocked</b> = InfraShield will not do it automatically because it would likely break something; you get a suggestion instead. Applied changes can be undone. <a href="/help#k8sfix">How it works</a></div>
+
+{% if results is not none %}
+<div class="card"><h2>Result</h2><table><thead><tr><th>Fix</th><th>Outcome</th></tr></thead><tbody>
+{% for r in results %}<tr><td>{{ r.title }}</td><td>{% if r.status == 'applied' %}<span class="pill good">applied</span>{% elif r.status == 'rolled_back' %}<span class="pill s-medium">reverted</span>{% elif r.status == 'skipped' %}<span class="pill">skipped</span>{% else %}<span class="pill s-critical">failed</span>{% endif %}
+<div class="mut small">{{ r.message }}</div></td></tr>{% endfor %}</tbody></table>
+<p><a class="btn" href="/clusters/{{ c.id }}/fix">Back to fixes</a> <a class="btn sec" href="/">Overview</a> <span class="hint">Run a new scan from the Overview to confirm the findings are gone.</span></p></div>
+{% else %}
+{% if err %}<div class="flash err">Cannot read the cluster: {{ err }}</div>{% endif %}
+{% if not has_key and role == 'admin' %}<div class="flash err" style="border-left-color:var(--medium)">Applying fixes needs a separate <b>write</b> credential (the scan credential is read-only). Upload one under <a href="#access">Fix access</a>. You can review everything below without it.</div>{% endif %}
+<div class="kpis"><div class="kpi"><div class="n">{{ counts.safe }}</div><div class="l">Safe to apply</div></div><div class="kpi"><div class="n">{{ counts.confirm }}</div><div class="l">Need your OK</div></div><div class="kpi"><div class="n">{{ counts.blocked }}</div><div class="l">Blocked, suggestion only</div></div></div>
+
+<form method="post" action="/clusters/{{ c.id }}/fix">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% for verdict, rid, items in groups %}
+{% if loop.first or groups[loop.index0 - 1][0] != verdict %}<h2 style="margin-top:22px">{% if verdict == 'safe' %}Safe to apply{% elif verdict == 'confirm' %}Needs your OK{% else %}Blocked: suggestions only{% endif %}</h2>{% endif %}
+<details class="card" style="border-left:4px solid {% if verdict == 'safe' %}var(--good){% elif verdict == 'confirm' %}var(--c-medium){% else %}var(--c-critical){% endif %}"{% if items|length == 1 or verdict != 'safe' and loop.index < 4 %} open{% endif %}>
+<summary><b>{{ items[0].title if items|length == 1 else (items[0].title.split(' in ')[0].split(' to namespace')[0].split(' for the')[0].split(' granted')[0]) ~ ' · ' ~ items|length ~ ' items' }}</b> <span class="tag">{{ rid }}</span></summary>
+{% for p in items %}<div style="padding:10px 0;border-top:1px solid var(--line);margin-top:10px">
+<div class="row"><b class="grow">{{ p.title }}</b>{% if p.verdict == 'safe' %}<span class="pill good">safe</span>{% elif p.verdict == 'confirm' %}<span class="pill s-medium">needs your OK</span>{% else %}<span class="pill s-critical">blocked</span>{% endif %}</div>
+<ul style="margin:6px 0 0;padding-left:20px">{% for r in p.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+{% if p.suggestion %}<div class="tip" style="margin-bottom:0"><b>Suggested:</b> {{ p.suggestion }}</div>{% endif %}
+{% if p.op and role == 'admin' %}<label style="font-weight:500;margin-top:8px"><input type="checkbox" name="pick" value="{{ p.key }}"> Apply this fix</label>{% endif %}</div>{% endfor %}
+</details>
+{% else %}{% if not err %}<div class="card empty"><h2>Nothing to fix</h2><p class="mut">No fixable findings were found in the live cluster.</p></div>{% endif %}{% endfor %}
+
+{% if role == 'admin' and (counts.safe or counts.confirm) %}
+<div class="card"><h2>How should fixes be applied?</h2>
+<label style="font-weight:500"><input type="radio" name="mode" value="prompt" checked> <b>Ask me for each fix</b> — only the ones ticked above are applied.</label>
+<label style="font-weight:500"><input type="radio" name="mode" value="auto_safe"> <b>Apply all safe fixes automatically</b> — ignores ticks; anything that needs your OK is left alone.</label>
+<label style="font-weight:500"><input type="radio" name="mode" value="auto_all"> <b>Apply everything allowed automatically</b> — includes fixes marked "needs your OK". Blocked fixes are still never applied.</label>
+<label style="font-weight:500;margin-left:24px"><input type="checkbox" name="ack" value="yes"> I understand this can restart applications and remove access.</label>
+<p class="hint">Before each change InfraShield re-reads the cluster, asks the API server to validate it (dry run), applies it, checks the cluster and the workload afterwards, and reverts it automatically if something looks wrong.</p>
+<button>Apply</button></div>{% endif %}
+</form>
+
+<div class="card" id="access"><h2>Fix access</h2>
+{% if has_key %}<p>A write credential is stored for this cluster. It is used only when you press Apply.</p>
+{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Remove write credential</button></form>{% endif %}
+{% else %}<p class="mut">No write credential yet. The read-only credential used for scanning cannot change anything, by design.</p>
+{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="file" name="kubeconfig" required> <button>Save credential</button>
+<p class="hint">Create a dedicated, narrow account for this: it needs patch on namespaces, serviceaccounts, deployments, statefulsets and daemonsets, and delete/create on clusterrolebindings. Use a short-lived token and remove it afterwards.</p></form>{% endif %}{% endif %}</div>
+
+{% if changes %}<div class="card"><h2>Changes made by InfraShield</h2><table><thead><tr><th>When</th><th>Change</th><th>By</th><th>Status</th><th></th></tr></thead><tbody>
+{% for ch in changes %}<tr><td class="small">{{ ch.ts[:16]|replace('T',' ') }}</td><td>{{ ch.title }}</td><td>{{ ch.actor }}</td><td><span class="pill">{{ ch.status }}</span></td>
+<td>{% if ch.status == 'applied' and role == 'admin' and has_key %}<form method="post" action="/clusters/{{ c.id }}/undo/{{ ch.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec" style="padding:3px 10px">Undo</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endif %}
+{% endblock %}

@@ -30,7 +30,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import compare as comparing, connectivity, engine, export, hardening, inventory, k8s, keys, onboarding
+from . import compare as comparing, connectivity, engine, export, hardening, inventory, k8s, k8sfix, keys, onboarding
 from . import report as reporting, schedule as schedule_mod
 from .models import Asset, Cluster, Status
 from .store import Store
@@ -605,9 +605,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, "Type the cluster name exactly to confirm deletion.", "err")
             return go("/")
         s.delete_cluster(cluster_id)
-        kc = Path(c.kubeconfig)
-        if kc.parent == kubedir and kc.is_file():       # only files we stored ourselves
-            kc.unlink()
+        for kcp in (c.kubeconfig, c.fix_kubeconfig):
+            kc = Path(kcp) if kcp else None
+            if kc and kc.parent == kubedir and kc.is_file():       # only files we stored ourselves
+                kc.unlink()
         s.audit(user, "cluster.delete", cluster_id)
         flash(request, f"Cluster {cluster_id} removed and its stored kubeconfig deleted. Past scan results are kept. Also remove the read-only account on the cluster.")
         return go("/")
@@ -651,6 +652,128 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s.audit(user, "cluster.add", c.id)
         flash(request, f"Cluster {c.id} added. Use 'Scan' to test the connection.")
         return go("/")
+
+    # ------------------------------------------------ kubernetes fixes
+    app.state.k8s_ops = lambda c: k8sfix.KubeOps(c.fix_kubeconfig, c.context)          # tests replace these
+    app.state.k8s_facts = k8sfix.load_facts
+
+    def get_cluster(s: Store, cid: str) -> Cluster:
+        c = next((x for x in s.list_clusters() if x.id == cid), None)
+        if not c:
+            raise HTTPException(404, "unknown cluster")
+        return c
+
+    def analysis(s: Store, c: Cluster):
+        facts = app.state.k8s_facts(c)
+        failing = set()
+        for sc in s.list_scans()[:10]:
+            if any(h["asset_id"] == c.id for h in s.scan_hosts(sc["id"])):
+                failing = {f.rule_id for f in s.findings(sc["id"]) if f.asset_id == c.id and f.status == Status.FAIL}
+                break
+        return k8sfix.analyze(facts, failing)
+
+    @app.get("/clusters/{cid}/fix")
+    def k8s_fix_page(request: Request, cid: str, user: str = Depends(viewer)):
+        s = store()
+        c = get_cluster(s, cid)
+        try:
+            props = analysis(s, c)
+            err = ""
+        except Exception as e:  # noqa: BLE001
+            props, err = [], friendly(str(e))
+        counts = {v: sum(p.verdict == v for p in props) for v in ("safe", "confirm", "blocked")}
+        groups: list[tuple[str, str, list]] = []
+        for p in props:                                   # props are sorted by verdict, then rule
+            if not groups or groups[-1][0] != p.verdict or groups[-1][1] != p.rule_id:
+                groups.append((p.verdict, p.rule_id, []))
+            groups[-1][2].append(p)
+        return page(request, "k8s_fix.html", c=c, props=props, groups=groups, counts=counts, err=err, has_key=bool(c.fix_kubeconfig),
+                    changes=s.k8s_changes(cid, 15), results=None)
+
+    @app.post("/clusters/{cid}/fix")
+    async def k8s_fix_apply(request: Request, cid: str, user: str = Depends(admin)):
+        s = store()
+        c = get_cluster(s, cid)
+        form = await request.form()
+        mode = str(form.get("mode", "prompt"))
+        chosen = {str(v) for v in form.getlist("pick")}
+        if mode not in k8sfix.MODES:
+            raise HTTPException(400, "bad mode")
+        if not c.fix_kubeconfig:
+            flash(request, "Fixing needs a separate write credential. Upload it first (section 'Fix access' below).", "err")
+            return go(f"/clusters/{cid}/fix")
+        if mode == "auto_all" and form.get("ack") != "yes":
+            flash(request, "Tick the confirmation box to apply everything automatically.", "err")
+            return go(f"/clusters/{cid}/fix")
+        try:
+            props = analysis(s, c)
+            todo = k8sfix.select(props, mode, chosen)
+            if not todo:
+                flash(request, "Nothing to apply for that choice (blocked fixes are never applied).", "err")
+                return go(f"/clusters/{cid}/fix")
+            ops = app.state.k8s_ops(c)
+            fresh = {p.key: p for p in props}
+            s.audit(user, "k8s.fix.start", f"{cid} mode={mode} n={len(todo)}")
+            results = await asyncio.to_thread(lambda: k8sfix.apply(ops, Store(db_path), cid, user, todo, fresh))   # own connection per thread
+        except Exception as e:  # noqa: BLE001
+            flash(request, f"Fix run stopped before changing anything: {_short(e)}", "err")
+            return go(f"/clusters/{cid}/fix")
+        return page(request, "k8s_fix.html", c=c, props=[], groups=[], counts={"safe": 0, "confirm": 0, "blocked": 0}, err="", has_key=True,
+                    changes=s.k8s_changes(cid, 15), results=results)
+
+    @app.post("/clusters/{cid}/fixkey")
+    async def k8s_fixkey(request: Request, cid: str, user: str = Depends(admin), kubeconfig: UploadFile = File(...)):
+        s = store()
+        c = get_cluster(s, cid)
+        data = await kubeconfig.read(1_000_001)
+        try:
+            if not data.strip() or len(data) > 1_000_000:
+                raise ValueError("kubeconfig is empty or too large")
+            kubedir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = kubedir / f"{cid}.fix.yaml"
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            try:
+                k8s.validate_kubeconfig(path, c.context)
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
+            c.fix_kubeconfig = str(path)
+            s.upsert_cluster(c)
+            s.audit(user, "cluster.fixkey.set", cid)
+            flash(request, "Write credential saved. It is only used when you press Apply.")
+        except Exception as e:  # noqa: BLE001
+            flash(request, f"Cannot save credential: {_short(e)}", "err")
+        return go(f"/clusters/{cid}/fix")
+
+    @app.post("/clusters/{cid}/fixkey/remove")
+    def k8s_fixkey_remove(request: Request, cid: str, user: str = Depends(admin)):
+        s = store()
+        c = get_cluster(s, cid)
+        if c.fix_kubeconfig:
+            p = Path(c.fix_kubeconfig)
+            if p.parent == kubedir:
+                p.unlink(missing_ok=True)
+            c.fix_kubeconfig = None
+            s.upsert_cluster(c)
+            s.audit(user, "cluster.fixkey.remove", cid)
+        flash(request, "Write credential removed.")
+        return go(f"/clusters/{cid}/fix")
+
+    @app.post("/clusters/{cid}/undo/{change_id}")
+    def k8s_undo(request: Request, cid: str, change_id: int, user: str = Depends(admin)):
+        s = store()
+        c = get_cluster(s, cid)
+        ch = s.get_k8s_change(change_id)
+        if not ch or ch["cluster_id"] != cid:
+            raise HTTPException(404, "unknown change")
+        if ch["status"] != "applied" or not c.fix_kubeconfig:
+            flash(request, "Only applied changes can be undone, and the write credential is needed.", "err")
+            return go(f"/clusters/{cid}/fix")
+        err = k8sfix.rollback_change(app.state.k8s_ops(c), s, ch, user)
+        flash(request, "Change undone." if not err else f"Undo failed: {err}", "ok" if not err else "err")
+        return go(f"/clusters/{cid}/fix")
 
     # ------------------------------------------------ scanning
     @app.post("/scan")

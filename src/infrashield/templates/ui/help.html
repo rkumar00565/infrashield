@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %} · Help{% endblock %}{% block body %}
 <h1>Help &amp; guide</h1>
 <p class="lead">InfraShield checks your Linux servers, web servers and Kubernetes clusters against security best practice, then helps you fix what it finds. Everything is read-only until you explicitly approve a fix.</p>
-<div class="toc"><a href="#start">Quick start</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
+<div class="toc"><a href="#start">Quick start</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#k8sfix">Kubernetes fixes</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
 
 <div class="card" id="start"><h2>Quick start (about 5 minutes)</h2>
 <div class="steps">
@@ -33,6 +33,14 @@
 <p>Only findings marked <i>auto-fix</i> can be changed by InfraShield (sysctl, SSH daemon settings, file permissions). The flow is built so a mistake is hard:</p>
 <ol><li><b>Preview</b> shows the exact lines that would change. Nothing happens yet.</li><li><b>A different admin approves.</b> The person who made a plan cannot approve it (four-eyes). Approval expires after 24 hours and is tied to the exact plan contents.</li><li><b>Apply</b> runs inside the maintenance window, on a canary host first, then in batches.</li><li><b>Verify and roll back.</b> If a check fails after applying, changes are rolled back automatically. You can also roll back by hand.</li></ol>
 <div class="tip">Fixes use a separate <code>infrashield-fix</code> account which is only enabled when you opt in during onboarding.</div></div>
+
+<div class="card" id="k8sfix"><h2>Kubernetes fixes: how InfraShield avoids breaking your apps</h2>
+<p>Open <i>Fix…</i> next to a cluster on the Overview. Every proposed change is analysed against the live cluster and gets one of three verdicts:</p>
+<dl class="gl"><dt><span class="pill good">safe</span></dt><dd>Nothing running depends on it (for example, enforcing Pod Security where every pod already complies).</dd>
+<dt><span class="pill s-medium">needs your OK</span></dt><dd>It could affect an app. The risk is spelled out and you decide. Example: a restart of a Deployment.</dd>
+<dt><span class="pill s-critical">blocked</span></dt><dd>Likely to break something (network default-deny, privileged system pods, apps that use the API token). Never applied automatically; a suggestion shows what to do instead.</dd></dl>
+<p>You choose how to apply: <b>ask for each fix</b>, <b>apply all safe fixes automatically</b>, or <b>apply everything allowed</b> (still never blocked ones). Before each change the cluster is re-read, the API server validates it in a dry run, the result is checked afterwards, and a failure is reverted automatically. Applied changes can be undone from the list at the bottom of the page.</p>
+<div class="tip">Applying needs a separate write credential, uploaded under <i>Fix access</i>. The scan credential stays read-only.</div></div>
 
 <div class="card" id="roles"><h2>Roles</h2><dl class="gl"><dt>viewer</dt><dd>Can see results, reports and exports. Cannot change anything.</dd><dt>admin</dt><dd>Everything: connect assets, scan, create and approve fixes, manage users.</dd></dl></div>
 

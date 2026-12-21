@@ -307,3 +307,18 @@ src/infrashield/
   compare.py        scan comparison
 tests/              129 tests
 ```
+
+## 10b. Kubernetes fixes (safe by design)
+
+Open **Fix…** next to a cluster in the web UI (`/clusters/<id>/fix`). Each finding is analysed against the live cluster and
+given a verdict: **safe** (nothing running depends on it), **needs your OK** (could affect an app; risk explained) or
+**blocked** (likely to break something; never applied, a suggestion is shown). Implemented fixes: Pod Security labels,
+default ServiceAccount token auto-mount, removal of anonymous bindings, `allowPrivilegeEscalation=false` on Deployments,
+StatefulSets and DaemonSets. Everything else (NetworkPolicy, privileged pods, host namespaces, RBAC wildcards, upgrades ...)
+is advice only.
+
+Apply modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
+fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
+(API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
+undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
+stays read-only. Not covered: four-eyes approval (that exists for host fixes), CLI access.
