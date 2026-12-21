@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>InfraShield comparison – scan {{ c.a_id }} to {{ c.b_id }}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#fff;--fg:#1a1d21;--mut:#5f6872;--line:#e3e6ea;--card:#f7f8fa;
+--critical:#b42318;--high:#d9480f;--medium:#b7791f;--low:#2b6cb0;--info:#718096;--good:#2f855a;--warn:#b7791f}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e8eaed;--mut:#9aa3ad;--line:#2b3037;--card:#1c1f24;
+--critical:#f97066;--high:#fb923c;--medium:#e3b341;--low:#63a4ff;--info:#9aa3ad;--good:#5fcf95;--warn:#e3b341}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:32px 0 6px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.mut{color:var(--mut)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}.card b{display:block;font-size:26px}
+.new b{color:var(--critical)}.res b{color:var(--good)}.unk b{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}
+.s-critical{background:var(--critical)}.s-high{background:var(--high)}.s-medium{background:var(--medium)}.s-low{background:var(--low)}.s-info{background:var(--info)}
+.note{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:12px 0;font-size:14px}
+</style></head><body><main>
+<h1>Scan comparison</h1>
+<div class="mut">Scan {{ c.a_id }} ({{ a.started_at }}) → scan {{ c.b_id }} ({{ b.started_at }}) · generated {{ generated }}</div>
+<div class="cards">
+<div class="card new"><b>{{ n.new }}</b>New failures</div>
+<div class="card res"><b>{{ n.resolved }}</b>Resolved (verified)</div>
+<div class="card"><b>{{ n.persistent }}</b>Persistent</div>
+<div class="card unk"><b>{{ n.unknown }}</b>Unknown</div>
+<div class="card unk"><b>{{ n.coverage_lost }}</b>Coverage lost</div>
+<div class="card"><b>{{ n.hosts_not_compared }}</b>Hosts not compared</div>
+</div>
+<div class="note">“Resolved” means the second scan positively checked the item and it passed. Items the second scan could not check are listed as <b>Unknown</b> and are never counted as fixed.</div>
+{% for title, desc, items in sections %}
+<h2>{{ title }} ({{ items|length }})</h2><div class="mut">{{ desc }}</div>
+{% if items %}<table><tr><th>Asset</th><th>Rule</th><th>Severity</th><th>Title</th><th>Note</th></tr>
+{% for i in items %}<tr><td>{{ i.finding.asset_id }}</td><td>{{ i.finding.rule_id }}{% if i.finding.component %}<div class="mut">{{ i.finding.component }}</div>{% endif %}</td>
+<td><span class="pill s-{{ i.finding.severity.value }}">{{ i.finding.severity.value }}</span></td><td>{{ i.finding.title }}</td><td class="mut">{{ i.note }}</td></tr>
+{% endfor %}</table>{% else %}<p class="mut">None.</p>{% endif %}
+{% endfor %}
+{% if c.not_compared %}<h2>Hosts not compared ({{ c.not_compared|length }})</h2>
+<table><tr><th>Asset</th><th>Reason</th></tr>{% for a, r in c.not_compared %}<tr><td>{{ a }}</td><td>{{ r }}</td></tr>{% endfor %}</table>{% endif %}
+</main></body></html>

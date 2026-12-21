@@ -140,3 +140,20 @@ def compare(store: Store, a_id: int, b_id: int) -> Comparison:
     for lst in (out.new, out.resolved, out.persistent, out.unknown, out.coverage_lost):
         lst.sort(key=lambda i: (SEV_ORDER.index(i.finding.severity.value), i.finding.asset_id, i.finding.rule_id))
     return out
+
+
+def render_html(store: Store, c: Comparison) -> str:
+    """Standalone HTML view of a comparison (autoescaped)."""
+    from datetime import datetime, timezone
+
+    from .report import env
+    sections = [
+        ("New failures", "Failing now; passing or untested before.", c.new),
+        ("Resolved (verified)", "Failed before, positively passing now.", c.resolved),
+        ("Persistent", "Failing in both scans.", c.persistent),
+        ("Unknown (not proven fixed)", "Failed before; the second scan could not tell.", c.unknown),
+        ("Coverage lost", "Passed before; could not be checked now.", c.coverage_lost),
+    ]
+    return env.get_template("compare.html").render(
+        c=c, n=c.counts(), sections=sections, a=store.get_scan(c.a_id), b=store.get_scan(c.b_id),
+        generated=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))

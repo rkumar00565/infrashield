@@ -214,6 +214,7 @@ def scans(db: Path = DB_OPTION):
 @app.command()
 def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.Option(..., "--to"),
             json_out: Path | None = typer.Option(None, "--json", help="Also write machine-readable JSON."),
+            html_out: Path | None = typer.Option(None, "--html", help="Also write a standalone HTML comparison."),
             db: Path = DB_OPTION):
     """Compare two scans. Exit 0 nothing new, 1 new failures, 2 comparison incomplete."""
     import json
@@ -241,6 +242,9 @@ def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.O
         console.print(f"[yellow]Not compared[/yellow] {asset}: {reason}")
     if json_out:
         json_out.write_text(json.dumps(c.to_dict(), indent=2), encoding="utf-8")
+    if html_out:
+        html_out.write_text(comparing.render_html(Store(db), c), encoding="utf-8")
+        console.print(f"HTML comparison written to {html_out}")
     raise typer.Exit(1 if n["new"] else (2 if (n["unknown"] or n["coverage_lost"] or n["hosts_not_compared"]) else 0))
 
 

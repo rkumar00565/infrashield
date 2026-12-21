@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 106 passed
+uv run pytest            # expect: 108 passed
 uv run infrashield --help
 ```
 
@@ -185,6 +185,8 @@ uv run infrashield compare --from 1 --to 2 [--json diff.json]
 ```
 Shows what is **new**, **resolved**, **persistent**, **unknown** and where **coverage was lost**. A finding is only "resolved" with proof: a PASS in the second scan, or (for Lynis/Trivy findings) the same tool demonstrably ran and no longer reports it. Errors, untested rules, missing tools and unreachable hosts are reported as *unknown*, never as fixed. Only hosts reachable in both scans are compared; the rest are listed as "not compared". Exit codes: `0` nothing new, `1` new failures, `2` comparison incomplete (unknown or lost coverage, nothing new). Findings are matched on asset + rule + component, so a package upgrade that changes a CVE's package version shows as unknown for the old entry. Scans made before this feature don't record which tools ran, so adapter findings from them compare as unknown.
 
+Add `--html compare.html` for a standalone, shareable comparison page (summary cards, then New / Resolved / Persistent / Unknown / Coverage-lost tables).
+
 ## 10. Hardening (opt-in, separate access)
 
 Assessment stays read-only. Fixing uses a **second account and key** (`infrashield-fix`) that exists only while you enable it.
@@ -265,5 +267,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              106 tests
+tests/              108 tests
 ```

@@ -94,3 +94,27 @@ def test_migrates_old_database(tmp_path):
     s = Store(p)
     assert s.start_scan("x", ("trivy",)) == 1
     assert s.get_scan(1)["tools"] == "trivy"
+
+
+def test_html_view_escapes_and_shows_sections():
+    s = Store(":memory:")
+    a = make(s, {"h": (True, [F("h", "R1", Status.FAIL), F("h", "R4", Status.FAIL)])})
+    f = F("h", "R3", Status.FAIL)
+    f.title = "<script>alert(1)</script>"
+    b = make(s, {"h": (True, [F("h", "R1", Status.PASS), f, F("h", "R4", Status.ERROR)])})
+    html = compare.render_html(s, compare.compare(s, a, b))
+    assert "<script>alert(1)" not in html and "&lt;script&gt;" in html
+    assert "Resolved (verified)" in html and "never counted as fixed" in html and "not proven fixed" in html
+
+
+def test_cli_html_option(tmp_path):
+    from typer.testing import CliRunner
+
+    from infrashield.cli import app
+    db = tmp_path / "t.db"
+    s = Store(str(db))
+    a = make(s, {"h": (True, [F("h", "R1", Status.FAIL)])})
+    b = make(s, {"h": (True, [F("h", "R1", Status.PASS)])})
+    out = tmp_path / "c.html"
+    r = CliRunner().invoke(app, ["compare", "--from", str(a), "--to", str(b), "--html", str(out), "--db", str(db)])
+    assert r.exit_code == 0 and "Scan comparison" in out.read_text()
