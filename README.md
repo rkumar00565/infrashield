@@ -2,7 +2,7 @@
 
 Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 124 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 54 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes and NGINX/HAProxy assessment, and the web UI are **not built yet**.
+> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 54 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes assessment, and the web UI are **not built yet**.
 
 ## Where things run
 
