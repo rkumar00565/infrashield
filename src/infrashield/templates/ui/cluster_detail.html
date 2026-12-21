@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% import "_assets.html" as A %}{% block title %} · {{ c.id }}{% endblock %}{% block body %}
+<h1>{{ c.id }} <span class="mut small">Kubernetes · {{ c.environment }}</span></h1>
+<div class="tip">Work down the four steps. Scanning is read-only; nothing in the cluster changes until you request, approve and apply a fix. <a href="/help#k8sfix">How fixes stay safe</a></div>
+<div class="steps">
+<div class="card step"><div><b>Connect</b> <span class="pill good">added</span><br><span class="mut">Scan access is a read-only kubeconfig stored on this server (mode 0600). To replace it, remove and add the cluster again.</span></div></div>
+<div class="card step"><div><b>Scan</b> {% if row %}{{ A.status(row) }}{% endif %}<br>
+{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ c.id }}"><button>Scan this cluster</button></form>{% endif %}
+{% if row and row.scan %}<span class="mut small">Last scan: <a href="/scans/{{ row.scan.scan }}">#{{ row.scan.scan }}</a></span>{% endif %}</div></div>
+<div class="card step"><div><b>Review findings</b><br>{% if row %}{{ A.sevbar(row, sev_order) }}{% endif %}
+{% if findings %}<table style="margin-top:8px"><thead><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Detail</th></tr></thead><tbody>{% for f in findings %}<tr><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td class="mut small">{{ f.actual[:140] }}</td></tr>{% endfor %}</tbody></table>{% elif row and row.scan %}<p class="mut">No failing checks.</p>{% else %}<p class="mut">Run a scan first.</p>{% endif %}</div></div>
+<div class="card step"><div><b>Fix</b><br><span class="mut">Each fix is analysed first: safe, needs your OK, or blocked with a suggestion.</span><br>
+<a class="btn" href="/clusters/{{ c.id }}/fix">Review and fix</a> <span class="pill {{ 'good' if has_key else '' }}">{{ 'write credential stored' if has_key else 'no write credential' }}</span></div></div></div>
+{% if requests %}<h2>Recent fix requests</h2><div class="card"><table><tbody>{% for q in requests %}<tr><td><a href="/clusters/{{ c.id }}/requests/{{ q.id }}">#{{ q.id }}</a></td><td>by {{ q.created_by }}{% if q.approved_by %}, approved by {{ q.approved_by }}{% endif %}</td><td><span class="pill">{{ q.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if changes %}<h2>Changes made</h2><div class="card"><table><tbody>{% for ch in changes %}<tr><td class="small">{{ ch.ts[:16]|replace('T',' ') }}</td><td>{{ ch.title }}</td><td><span class="pill">{{ ch.status }}</span></td></tr>{% endfor %}</tbody></table><p class="hint">Undo is on the <a href="/clusters/{{ c.id }}/fix">Fix page</a>.</p></div>{% endif %}
+{% if role == 'admin' %}<details class="card"><summary>Remove this cluster</summary><form method="post" action="/clusters/{{ c.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}">
+<p class="mut">Removes it from InfraShield and deletes the stored kubeconfig(s). Past scan results are kept. Also remove the read-only account in the cluster.</p>
+<label>Type <code>{{ c.id }}</code> to confirm</label><input name="confirm" autocomplete="off"> <button class="danger">Delete cluster</button></form></details>{% endif %}
+{% endblock %}

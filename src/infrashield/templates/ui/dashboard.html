@@ -28,7 +28,7 @@
 <div class="card" style="padding:6px 18px 10px"><h2 style="padding-top:12px">Assets, riskiest first</h2>
 <table><thead><tr><th>Asset</th><th>Findings</th><th>Status</th><th></th></tr></thead><tbody>
 {% for r in rows %}<tr>
-<td>{% if r.kind == 'host' %}<a href="/hosts/{{ r.id }}"><b>{{ r.id }}</b></a>{% else %}<b>{{ r.id }}</b>{% endif %}<span class="tag">{{ r.kind }}</span>
+<td><a href="/{{ 'hosts' if r.kind == 'host' else 'clusters' }}/{{ r.id }}"><b>{{ r.id }}</b></a><span class="tag">{{ r.kind }}</span>
 <div class="mut small">{{ r.address }}{% if r.env %} · {{ r.env }}{% endif %}{% if r.groups %} · {{ r.groups|join(', ') }}{% endif %}</div></td>
 <td>{% if r.scan and r.scan.reachable and r.scan.fails %}<div class="bar" role="img" aria-label="{% for k in sev_order %}{% if r.sev[k] %}{{ r.sev[k] }} {{ k }} {% endif %}{% endfor %}">{% for k in sev_order %}{% if r.sev[k] %}<i class="k-{{ k }}" style="flex:{{ r.sev[k] }}"></i>{% endif %}{% endfor %}</div>
 {% set parts = [] %}{% for k in sev_order %}{% if r.sev[k] %}{% set _ = parts.append(r.sev[k] ~ ' ' ~ k) %}{% endif %}{% endfor %}<div class="mut small">{{ parts|join(' · ') }}</div>{% else %}<span class="mut">—</span>{% endif %}</td>

@@ -280,11 +280,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         return go("/login")
 
     # ------------------------------------------------ dashboard
-    @app.get("/")
-    def dashboard(request: Request, user: str = Depends(viewer)):
-        s = store()
+    def overview_rows(s: Store):
         scans = s.list_scans()
-        latest = scans[0]["id"] if scans else None
         by_asset: dict[str, dict] = {}
         for sc in scans[:20]:                       # newest scan that included each asset
             seen = {h["asset_id"]: h for h in s.scan_hosts(sc["id"]) if h["asset_id"] not in by_asset}
@@ -315,6 +312,14 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                         sevs[f.severity.value] += 1
         rank = lambda r: (r["scan"] is None, [-r["sev"][k] for k in SEV])
         rows.sort(key=rank)
+        return scans, rows, sevs
+
+    @app.get("/")
+    def dashboard(request: Request, user: str = Depends(viewer)):
+        s = store()
+        scans, rows, sevs = overview_rows(s)
+        latest = scans[0]["id"] if scans else None
+        groups = sorted({g for r in rows for g in r["groups"]})
         total_fail = sum(sevs.values())
         stats = {"assets": len(rows), "hosts": sum(r["kind"] == "host" for r in rows),
                  "clusters": sum(r["kind"] == "cluster" for r in rows),
@@ -512,12 +517,13 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     def host_detail(request: Request, host_id: str, user: str = Depends(viewer)):
         s = store()
         a = get_host(s, host_id)
-        scans = s.list_scans()
+        _, rows, _ = overview_rows(s)
+        mine = next((r["scan"] for r in rows if r["id"] == a.id), None)
         fl = []
-        if scans:
-            fl = sorted((f for f in s.findings(scans[0]["id"]) if f.asset_id == a.id and f.status == Status.FAIL),
+        if mine:
+            fl = sorted((f for f in s.findings(mine["scan"]) if f.asset_id == a.id and f.status == Status.FAIL),
                         key=lambda f: (SEV.index(f.severity.value), f.rule_id))
-        return page(request, "host_detail.html", a=a, findings=fl, latest=scans[0]["id"] if scans else None,
+        return page(request, "host_detail.html", a=a, findings=fl, latest=mine["scan"] if mine else None,
                     keys_ready=(keydir / "id_ed25519.pub").exists(), pending=request.session.pop("pending_key", None))
 
     @app.get("/hosts/{host_id}/onboard.sh")
@@ -652,6 +658,35 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s.audit(user, "cluster.add", c.id)
         flash(request, f"Cluster {c.id} added. Use 'Scan' to test the connection.")
         return go("/")
+
+    # ------------------------------------------------ manage hosts / clusters
+    @app.get("/hosts")
+    def hosts_manage(request: Request, user: str = Depends(viewer)):
+        s = store()
+        _, rows, _ = overview_rows(s)
+        rows = [r for r in rows if r["kind"] == "host"]
+        return page(request, "hosts_manage.html", rows=rows, sev_order=SEV, keys_ready=(keydir / "id_ed25519.pub").exists(),
+                    groups=sorted({g for r in rows for g in r["groups"]}))
+
+    @app.get("/clusters")
+    def clusters_manage(request: Request, user: str = Depends(viewer)):
+        s = store()
+        _, rows, _ = overview_rows(s)
+        rows = [r for r in rows if r["kind"] == "cluster"]
+        return page(request, "clusters_manage.html", rows=rows, sev_order=SEV)
+
+    @app.get("/clusters/{cid}")
+    def cluster_detail(request: Request, cid: str, user: str = Depends(viewer)):
+        s = store()
+        c = get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        fl = []
+        if row and row["scan"]:
+            fl = sorted((f for f in s.findings(row["scan"]["scan"]) if f.asset_id == cid and f.status == Status.FAIL),
+                        key=lambda f: (SEV.index(f.severity.value), f.rule_id))
+        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, sev_order=SEV, has_key=bool(c.fix_kubeconfig),
+                    requests=s.k8s_requests(cid, 5), changes=s.k8s_changes(cid, 5))
 
     # ------------------------------------------------ kubernetes fixes
     app.state.k8s_ops = lambda c: k8sfix.KubeOps(c.fix_kubeconfig, c.context)          # tests replace these

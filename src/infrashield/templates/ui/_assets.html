@@ -1,0 +1,7 @@
+{% macro sevbar(r, sev_order) %}{% if r.scan and r.scan.reachable and r.scan.fails %}<div class="bar" role="img" aria-label="{% for k in sev_order %}{% if r.sev[k] %}{{ r.sev[k] }} {{ k }} {% endif %}{% endfor %}">{% for k in sev_order %}{% if r.sev[k] %}<i class="k-{{ k }}" style="flex:{{ r.sev[k] }}"></i>{% endif %}{% endfor %}</div>
+{% set parts = [] %}{% for k in sev_order %}{% if r.sev[k] %}{% set _ = parts.append(r.sev[k] ~ ' ' ~ k) %}{% endif %}{% endfor %}<div class="mut small">{{ parts|join(' · ') }}</div>{% else %}<span class="mut">—</span>{% endif %}{% endmacro %}
+{% macro status(r) %}{% if r.kind == 'host' and not r.pinned %}<span class="pill s-medium">key not pinned</span>
+{% elif not r.scan %}<span class="pill">not scanned</span>
+{% elif not r.scan.reachable %}<span class="pill s-high" title="{{ r.scan.detail }}">unreachable</span>
+{% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.worst }} risk</span>
+{% else %}<span class="pill good">clean</span>{% endif %}{% endmacro %}

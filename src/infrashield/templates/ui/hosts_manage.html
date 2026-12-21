@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% import "_assets.html" as A %}{% block title %} · Manage hosts{% endblock %}{% block body %}
+<div class="page-head"><div class="grow"><h1>Manage hosts</h1><p class="lead" style="margin:0">Linux servers checked over SSH: operating system, SSH, firewall, users, NGINX, HAProxy and more.</p></div>
+{% if role == "admin" %}<a class="btn" href="/hosts/new">Add host</a>{% endif %}</div>
+
+<div class="card"><h2>How hosts work</h2>
+<div class="steps">
+<div class="step"><div><b>Add</b> the host: address, SSH port and the login name. <span class="mut">Needs the SSH keys from <a href="/setup">SSH keys</a>.</span></div></div><br>
+<div class="step"><div><b>Onboard</b> it once: the server owner runs a small script that creates a read-only <code>infrashield</code> account. Download it from the host's page.</div></div><br>
+<div class="step"><div><b>Pin</b> the host key and <b>test</b> the connection. Pinning proves it is really your server, not an impostor.</div></div><br>
+<div class="step"><div><b>Scan</b> from here or the host page. Results show per host with severity.</div></div><br>
+<div class="step"><div><b>Fix</b>: open a scan and choose <i>Fix vulnerabilities</i>. You preview the exact changes, a <b>second admin approves</b>, then they are applied inside the maintenance window and rolled back if a check fails. Only low-risk settings (sysctl, SSH, file permissions) can be fixed automatically.</div></div></div></div>
+
+{% if not rows %}<div class="card empty"><h2>No hosts yet</h2><p class="mut">Add your first server. It takes about two minutes.</p>{% if role == "admin" %}<a class="btn" href="/hosts/new">Add a host</a>{% endif %}</div>
+{% else %}<div class="card" style="padding:6px 18px 10px"><table><thead><tr><th>Host</th><th>Findings</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="/hosts/{{ r.id }}"><b>{{ r.id }}</b></a><div class="mut small">{{ r.address }}{% if r.env %} · {{ r.env }}{% endif %}{% if r.groups %} · {{ r.groups|join(', ') }}{% endif %}</div></td>
+<td>{{ A.sevbar(r, sev_order) }}</td><td>{{ A.status(r) }}</td>
+<td style="text-align:right"><div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+{% if r.scan %}<a class="btn sec" style="padding:3px 10px" href="/scans/{{ r.scan.scan }}">Results</a>{% if role == 'admin' and r.scan.fails %}<a class="btn sec" style="padding:3px 10px" href="/scans/{{ r.scan.scan }}/fix">Fix</a>{% endif %}{% endif %}
+{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><button style="padding:3px 10px">Scan</button></form>{% endif %}
+<a class="btn sec" style="padding:3px 10px" href="/hosts/{{ r.id }}">Manage</a></div></td></tr>{% endfor %}</tbody></table>
+{% if role == 'admin' %}<form method="post" action="/scan" class="row" style="padding:12px 0 4px;border-top:1px solid var(--line)"><input type="hidden" name="csrf" value="{{ csrf }}"><span class="mut">Scan many at once:</span>
+<select name="group" aria-label="Group to scan"><option value="">all hosts and clusters</option>{% for g in groups %}<option>{{ g }}</option>{% endfor %}</select><button>Run scan</button></form>{% endif %}</div>{% endif %}
+<div class="tip">Something not working? See <a href="/help#faq">Troubleshooting</a>. Host fixes are explained under <a href="/help#fix">Fixing safely</a>.</div>
+{% endblock %}

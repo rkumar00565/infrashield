@@ -455,3 +455,28 @@ def test_k8s_fix_flow_modes_and_safety(env):
     undo = s.k8s_changes("k1")[0]
     assert post(a, f"/clusters/k1/undo/{undo['id']}").status_code == 303
     assert s.get_k8s_change(undo["id"])["status"] == "undone"
+
+
+def test_manage_hosts_and_kubernetes_pages(env):
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a = client("alice")
+    s = Store(db)
+    s.upsert_asset(Asset(id="h1", host="10.0.0.1", host_key_fingerprint="x", host_key="k"))
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
+    f = lambda i: Finding(asset_id=i, rule_id="R1", status=Status.FAIL, severity=Severity.HIGH, title="t")  # noqa: E731
+    scan.persist(s, "p", [scan.HostResult("h1", True, "", [f("h1")]), scan.HostResult("k1", True, "", [f("k1")])], ())
+    h = a.get("/hosts").text
+    assert "How hosts work" in h and 'href="/hosts/h1"' in h and "k1" not in h.split("<tbody>")[1]
+    k = a.get("/clusters").text
+    assert "How Kubernetes works" in k and 'href="/clusters/k1"' in k and "10.0.0.1" not in k
+    d = a.get("/clusters/k1").text
+    assert "Review findings" in d and "Review and fix" in d and "Delete cluster" in d
+    assert a.get("/clusters/nope").status_code == 404 and a.get("/clusters/new").status_code == 200
+    v = client("vic")
+    for u in ("/hosts", "/clusters", "/clusters/k1"):
+        t = v.get(u).text
+        assert "Delete cluster" not in t and "Add host" not in t.split("<main>")[1]
+    assert "Manage Kubernetes" in a.get("/").text and "Manage hosts" in a.get("/").text

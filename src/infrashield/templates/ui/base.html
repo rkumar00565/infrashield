@@ -73,13 +73,14 @@ details summary{cursor:pointer}
 dl.gl{display:grid;grid-template-columns:max-content 1fr;gap:8px 18px;margin:0}dl.gl dt{font-weight:600}dl.gl dd{margin:0;color:var(--mut)}
 .toc{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.toc a{border:1px solid var(--line);border-radius:999px;padding:3px 12px;text-decoration:none;background:var(--surf);color:var(--fg)}
 </style></head><body>
-{% macro nav(href, label, key) %}<a href="{{ href }}"{% if (path == '/' and key == '/') or (key != '/' and path.startswith(key)) %} class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endmacro %}
+{% macro nav(href, label, key, not_key='') %}<a href="{{ href }}"{% if (path == '/' and key == '/') or (key != '/' and path.startswith(key) and not (not_key and path.startswith(not_key))) %} class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endmacro %}
 {% if user %}<div class="shell"><aside aria-label="Main">
 <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.8v5.6c0 4.8 3.2 8.4 8 10.1 4.8-1.7 8-5.3 8-10.1V5.8z"/><path d="m8.6 12.2 2.4 2.4 4.6-4.8" stroke-linecap="round"/></svg>InfraShield</div>
 {{ nav('/', 'Overview', '/') }}{{ nav('/scans', 'Scans', '/scans') }}{{ nav('/plans', 'Fixes', '/plans') }}
-{% if role == "admin" %}<div class="grp">Connect</div>{{ nav('/hosts/new', 'Add host', '/hosts/new') }}{{ nav('/clusters/new', 'Add Kubernetes', '/clusters/new') }}{{ nav('/setup', 'SSH keys', '/setup') }}
-<div class="grp">Admin</div>{{ nav('/users', 'Users', '/users') }}{{ nav('/audit', 'Audit log', '/audit') }}{% endif %}
+<div class="grp">Hosts</div>{{ nav('/hosts', 'Manage hosts', '/hosts', '/hosts/new') }}{% if role == "admin" %}{{ nav('/hosts/new', 'Add host', '/hosts/new') }}{% endif %}
+<div class="grp">Kubernetes</div>{{ nav('/clusters', 'Manage Kubernetes', '/clusters', '/clusters/new') }}{% if role == "admin" %}{{ nav('/clusters/new', 'Add Kubernetes', '/clusters/new') }}{% endif %}
+{% if role == "admin" %}<div class="grp">Admin</div>{{ nav('/setup', 'SSH keys', '/setup') }}{{ nav('/users', 'Users', '/users') }}{{ nav('/audit', 'Audit log', '/audit') }}{% endif %}
 <div class="grp">Learn</div>{{ nav('/help', 'Help and guide', '/help') }}
 <div class="sp"></div><div class="me"><b>{{ user }}</b><span>{{ role }}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Sign out</button></form></div></aside>
-<div class="content"><div class="mnav"><a href="/">Overview</a><a href="/scans">Scans</a><a href="/plans">Fixes</a>{% if role == "admin" %}<a href="/hosts/new">Add host</a><a href="/clusters/new">Add Kubernetes</a><a href="/users">Users</a><a href="/audit">Audit</a>{% endif %}<a href="/help">Help</a></div>{% endif %}
+<div class="content"><div class="mnav"><a href="/">Overview</a><a href="/scans">Scans</a><a href="/plans">Fixes</a><a href="/hosts">Hosts</a><a href="/clusters">Kubernetes</a>{% if role == "admin" %}<a href="/users">Users</a><a href="/audit">Audit</a>{% endif %}<a href="/help">Help</a></div>{% endif %}
 <main>{% if flash %}<div class="flash {{ flash.kind }}" role="status">{{ flash.msg }}</div>{% endif %}{% block body %}{% endblock %}</main>{% if user %}</div></div>{% endif %}</body></html>

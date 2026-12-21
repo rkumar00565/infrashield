@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% import "_assets.html" as A %}{% block title %} · Manage Kubernetes{% endblock %}{% block body %}
+<div class="page-head"><div class="grow"><h1>Manage Kubernetes</h1><p class="lead" style="margin:0">Clusters (Kubernetes, k3s, RKE2) checked through the Kubernetes API: RBAC, pod security, network and version support.</p></div>
+{% if role == "admin" %}<a class="btn" href="/clusters/new">Add Kubernetes</a>{% endif %}</div>
+
+<div class="card"><h2>How Kubernetes works</h2>
+<div class="steps">
+<div class="step"><div><b>Add</b> the cluster by uploading a <b>read-only</b> kubeconfig. <a href="/clusters/rbac.yaml">Download the read-only role</a> for the cluster owner to apply. It cannot read Secrets or change anything.</div></div><br>
+<div class="step"><div><b>Scan</b>: InfraShield lists cluster objects through the API (nothing is installed in the cluster).</div></div><br>
+<div class="step"><div><b>Review</b> the findings, most serious first.</div></div><br>
+<div class="step"><div><b>Fix</b>: open <i>Fix</i>. Every proposed change is checked against the live cluster and marked <b>safe</b>, <b>needs your OK</b> or <b>blocked</b> (would break something; you get a suggestion instead). You then <b>request</b> the fixes, a <b>second admin approves</b>, and an admin applies them with a separate <b>write</b> credential. Each change is dry-run first, verified afterwards, and can be undone.</div></div></div></div>
+
+{% if not rows %}<div class="card empty"><h2>No clusters yet</h2><p class="mut">Add a cluster with a read-only kubeconfig.</p>{% if role == "admin" %}<a class="btn" href="/clusters/new">Add Kubernetes</a>{% endif %}</div>
+{% else %}<div class="card" style="padding:6px 18px 10px"><table><thead><tr><th>Cluster</th><th>Findings</th><th>Status</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="/clusters/{{ r.id }}"><b>{{ r.id }}</b></a><div class="mut small">{{ r.address }}{% if r.env %} · {{ r.env }}{% endif %}{% if r.groups %} · {{ r.groups|join(', ') }}{% endif %}</div></td>
+<td>{{ A.sevbar(r, sev_order) }}</td><td>{{ A.status(r) }}</td>
+<td style="text-align:right"><div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+{% if r.scan %}<a class="btn sec" style="padding:3px 10px" href="/scans/{{ r.scan.scan }}">Results</a>{% endif %}
+<a class="btn sec" style="padding:3px 10px" href="/clusters/{{ r.id }}/fix">Fix</a>
+{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><button style="padding:3px 10px">Scan</button></form>{% endif %}
+<a class="btn sec" style="padding:3px 10px" href="/clusters/{{ r.id }}">Manage</a></div></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<div class="tip">Details on how fixes stay safe: <a href="/help#k8sfix">Kubernetes fixes</a>.</div>
+{% endblock %}
