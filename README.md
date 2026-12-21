@@ -2,7 +2,7 @@
 
 Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 178 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 78 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes assessment, and the web UI are **not built yet**.
+> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 78 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation and the web UI are **not built yet**.
 
 ## Where things run
 
@@ -10,7 +10,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 |---|---|
 | **Operator machine** (your laptop or a jump box) | The `infrashield` CLI, the SQLite database, the private SSH key, the reports. Everything except the one-time onboarding script. |
 | **Each client server** (target) | Only `onboard.sh`, once, as root. After that InfraShield just logs in over SSH. No agent, no daemon, no open ports are added. |
-| **Kubernetes cluster** (optional) | `kubectl apply -f infrashield-rbac.yaml` once. (Cluster scanning itself is not built yet.) |
+| **Kubernetes cluster** (optional) | `kubectl apply -f infrashield-rbac.yaml` once. Then add a `clusters:` entry to the inventory (section 3c). |
 
 ## 1. Install (operator machine)
 
