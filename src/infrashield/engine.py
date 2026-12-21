@@ -10,7 +10,9 @@ from typing import Callable
 
 import yaml
 
-from .collectors import COLLECTORS, Facts
+import json
+
+from .collectors import CLUSTER_FACTS, COLLECTORS, Facts
 from .models import Asset, Finding, Rule, Severity, Status
 from .redact import redact
 from .webparse import Directive, parse_haproxy, parse_nginx
@@ -65,10 +67,18 @@ def roles_from(facts: Facts) -> set[str] | None:
 
 def applicable(rule: Rule, roles: set[str] | None) -> bool | None:
     """True/False, or None when applicability cannot be determined."""
-    svc = rule.applies_to.get("service")
-    if not svc:
+    svc, unless = rule.applies_to.get("service"), rule.applies_to.get("unless_service")
+    if not svc and not unless:
         return True
-    return None if roles is None else svc in roles
+    if roles is None:
+        return None
+    if unless and unless in roles:
+        return False
+    return svc in roles if svc else True
+
+
+def target_of(rule: Rule) -> str:
+    return rule.applies_to.get("target", "host")
 
 
 # ---- generic checks -------------------------------------------------------
@@ -139,10 +149,10 @@ def sysctl_equals(facts: Facts, exp: dict) -> Outcome:
                    evidence=f"{key} = {vals[key]}")
 
 
-@check("file_mode", ["file_perms"])
+@check("file_mode", lambda exp: [exp.get("fact", "file_perms")])
 def file_mode(facts: Facts, exp: dict) -> Outcome:
     entries = []
-    for line in facts["file_perms"].stdout.splitlines():
+    for line in facts[exp.get("fact", "file_perms")].stdout.splitlines():
         parts = line.split(None, 3)
         if len(parts) == 4:
             entries.append((int(parts[0], 8), parts[1], parts[2], parts[3]))
@@ -459,6 +469,251 @@ def haproxy_http_redirect(facts: Facts, exp: dict) -> Outcome:
                    evidence="\n".join(d.text() for d in plain80[:5]))
 
 
+# ---- Kubernetes node process flags ---------------------------------------
+
+def _proc_flags(text: str, component: str) -> dict | None:
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts or parts[0].rsplit("/", 1)[-1] != component:
+            continue
+        flags: dict[str, str] = {}
+        i = 1
+        while i < len(parts):
+            t = parts[i]
+            if t.startswith("--"):
+                k, eq, v = t[2:].partition("=")
+                if not eq:
+                    if i + 1 < len(parts) and not parts[i + 1].startswith("--"):
+                        v, i = parts[i + 1], i + 1
+                    else:
+                        v = "true"
+                flags[k] = v
+            i += 1
+        return flags
+    return None
+
+
+@check("process_flag", ["k8s_procs"])
+def process_flag(facts: Facts, exp: dict) -> Outcome:
+    flags = _proc_flags(facts["k8s_procs"].stdout, exp["component"])
+    if flags is None:
+        return Outcome(Status.NOT_APPLICABLE, actual=f"{exp['component']} not running on this host")
+    flag = exp["flag"]
+    if flag not in flags:
+        if exp.get("must_be_absent"):
+            return Outcome(Status.PASS, actual=f"--{flag} not set")
+        return Outcome(_ABSENT[exp.get("if_absent", "fail")], actual=f"--{flag} not set (config file or default may apply)")
+    val = flags[flag].strip("'\"").lower()
+    shown = redact(f"--{flag}={val}")
+    if exp.get("must_be_absent"):
+        return Outcome(Status.FAIL, actual=shown, evidence=shown)
+    toks = {t for t in val.split(",") if t}
+    ok = True
+    if "forbidden_values" in exp:
+        ok &= val not in [str(x).lower() for x in exp["forbidden_values"]]
+    if "forbidden_tokens" in exp:
+        ok &= not (toks & {str(x).lower() for x in exp["forbidden_tokens"]})
+    if "must_contain" in exp:
+        ok &= {str(x).lower() for x in exp["must_contain"]} <= toks
+    if _compare(val, exp) is False:
+        ok = False
+    return Outcome(Status.PASS if ok else Status.FAIL, actual=shown, evidence=shown)
+
+
+# ---- Kubernetes API checks ----------------------------------------------
+
+DEFAULT_EXCLUDE = {"kube-system", "kube-public", "kube-node-lease"}
+DANGEROUS_CAPS = {"SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "DAC_READ_SEARCH", "NET_ADMIN", "ALL"}
+
+
+def _j(facts: Facts, name: str):
+    return json.loads(facts[name].stdout or "[]")
+
+
+def _excl(exp: dict) -> set[str]:
+    return DEFAULT_EXCLUDE | set(exp.get("exclude_namespaces", []))
+
+
+def _offenders(found: list[str], noun: str) -> Outcome:
+    found = sorted(set(found))
+    return Outcome(Status.FAIL if found else Status.PASS, actual=f"{len(found)} {noun}" if found else f"no {noun}",
+                   evidence="\n".join(found[:25]) + (f"\n... {len(found) - 25} more" if len(found) > 25 else ""))
+
+
+def _containers(pod: dict):
+    spec = pod.get("spec") or {}
+    for key in ("containers", "initContainers"):
+        for c in spec.get(key) or []:
+            yield c
+
+
+POD_PREDICATES = {
+    "privileged": lambda pod, c: (c.get("securityContext") or {}).get("privileged") is True,
+    "run_as_root": lambda pod, c: (c.get("securityContext") or {}).get("runAsUser",
+                                   (pod["spec"].get("securityContext") or {}).get("runAsUser")) == 0,
+    "priv_escalation": lambda pod, c: (c.get("securityContext") or {}).get("allowPrivilegeEscalation") is not False,
+    "dangerous_caps": lambda pod, c: bool({str(x).upper() for x in ((c.get("securityContext") or {}).get("capabilities") or {}).get("add") or []}
+                                          & DANGEROUS_CAPS),
+    "latest_tag": lambda pod, c: "@sha256:" not in c.get("image", "") and
+                                 (c.get("image", "").rsplit("/", 1)[-1].endswith(":latest") or ":" not in c.get("image", "").rsplit("/", 1)[-1]),
+}
+POD_LEVEL = {
+    "host_pid_ipc": lambda pod: bool(pod["spec"].get("hostPID") or pod["spec"].get("hostIPC")),
+    "host_network": lambda pod: bool(pod["spec"].get("hostNetwork")),
+    "host_path": lambda pod: any("hostPath" in v for v in pod["spec"].get("volumes") or []),
+    "default_namespace": lambda pod: pod["metadata"].get("namespace") == "default",
+}
+
+
+@check("k8s_pods", ["k8s_pods"])
+def k8s_pods(facts: Facts, exp: dict) -> Outcome:
+    skip = _excl(exp)
+    pred = exp["predicate"]
+    bad = []
+    for pod in _j(facts, "k8s_pods"):
+        ns = pod["metadata"].get("namespace", "")
+        if ns in skip or "spec" not in pod:
+            continue
+        name = f"{ns}/{pod['metadata'].get('name', '?')}"
+        if pred in POD_LEVEL:
+            if POD_LEVEL[pred](pod):
+                bad.append(name)
+        else:
+            bad += [f"{name} [{c.get('name', '?')}]" for c in _containers(pod) if POD_PREDICATES[pred](pod, c)]
+    return _offenders(bad, "offending workloads")
+
+
+def _is_system(name: str) -> bool:
+    return name.startswith("system:")
+
+
+@check("k8s_cluster_admin", ["k8s_clusterrolebindings"])
+def k8s_cluster_admin(facts: Facts, exp: dict) -> Outcome:
+    bad = []
+    for b in _j(facts, "k8s_clusterrolebindings"):
+        if (b.get("roleRef") or {}).get("name") != "cluster-admin":
+            continue
+        for sub in b.get("subjects") or []:
+            if not _is_system(sub.get("name", "")):
+                bad.append(f"{b['metadata']['name']} -> {sub.get('kind')}/{sub.get('name')}")
+    return _offenders(bad, "non-system cluster-admin grants")
+
+
+def _roles(facts: Facts, exp: dict):
+    skip = set(exp.get("exclude_roles", ["cluster-admin"]))
+    for name in ("k8s_clusterroles", "k8s_roles"):
+        for r in _j(facts, name):
+            n = r["metadata"]["name"]
+            if _is_system(n) or n in skip:
+                continue
+            yield (f"{r['metadata'].get('namespace', 'cluster')}/{n}", r.get("rules") or [])
+
+
+@check("k8s_wildcard_roles", ["k8s_clusterroles", "k8s_roles"])
+def k8s_wildcard_roles(facts: Facts, exp: dict) -> Outcome:
+    bad = [n for n, rules in _roles(facts, exp)
+           if any("*" in (x.get("verbs") or []) and "*" in (x.get("resources") or []) for x in rules)]
+    return _offenders(bad, "roles with wildcard verbs and resources")
+
+
+@check("k8s_secret_readers", ["k8s_clusterroles", "k8s_roles"])
+def k8s_secret_readers(facts: Facts, exp: dict) -> Outcome:
+    read = {"get", "list", "watch", "*"}
+    bad = [n for n, rules in _roles(facts, {**exp, "exclude_roles": exp.get("exclude_roles", ["cluster-admin", "admin", "edit"])})
+           if any(set(x.get("verbs") or []) & read and {"secrets", "*"} & set(x.get("resources") or []) for x in rules)]
+    return _offenders(bad, "roles that can read Secrets")
+
+
+@check("k8s_anonymous_bindings", ["k8s_clusterrolebindings", "k8s_rolebindings"])
+def k8s_anonymous_bindings(facts: Facts, exp: dict) -> Outcome:
+    bad = []
+    for kind in ("k8s_clusterrolebindings", "k8s_rolebindings"):
+        for b in _j(facts, kind):
+            if (b.get("roleRef") or {}).get("name") == "system:public-info-viewer":
+                continue
+            for sub in b.get("subjects") or []:
+                if sub.get("name") in ("system:anonymous", "system:unauthenticated"):
+                    bad.append(f"{b['metadata'].get('namespace', 'cluster')}/{b['metadata']['name']} -> {sub['name']}")
+    return _offenders(bad, "bindings granting access to anonymous users")
+
+
+@check("k8s_default_sa_bindings", ["k8s_clusterrolebindings", "k8s_rolebindings"])
+def k8s_default_sa_bindings(facts: Facts, exp: dict) -> Outcome:
+    skip, bad = _excl(exp), []
+    for kind in ("k8s_clusterrolebindings", "k8s_rolebindings"):
+        for b in _j(facts, kind):
+            for sub in b.get("subjects") or []:
+                if sub.get("kind") == "ServiceAccount" and sub.get("name") == "default" and sub.get("namespace") not in skip:
+                    bad.append(f"{b['metadata']['name']} ({sub.get('namespace')}) -> {(b.get('roleRef') or {}).get('name')}")
+    return _offenders(bad, "roles granted to default service accounts")
+
+
+@check("k8s_default_sa_automount", ["k8s_serviceaccounts"])
+def k8s_default_sa_automount(facts: Facts, exp: dict) -> Outcome:
+    skip = _excl(exp)
+    bad = [f"{sa['metadata']['namespace']}/default" for sa in _j(facts, "k8s_serviceaccounts")
+           if sa["metadata"]["name"] == "default" and sa["metadata"]["namespace"] not in skip
+           and sa.get("automountServiceAccountToken") is not False]
+    return _offenders(bad, "default service accounts that auto-mount API tokens")
+
+
+@check("k8s_ns_without_netpol", ["k8s_namespaces", "k8s_networkpolicies"])
+def k8s_ns_without_netpol(facts: Facts, exp: dict) -> Outcome:
+    skip = _excl(exp)
+    covered = {np["metadata"]["namespace"] for np in _j(facts, "k8s_networkpolicies")}
+    bad = [ns["metadata"]["name"] for ns in _j(facts, "k8s_namespaces")
+           if ns["metadata"]["name"] not in skip and ns["metadata"]["name"] not in covered]
+    return _offenders(bad, "namespaces without any NetworkPolicy")
+
+
+@check("k8s_ns_without_psa", ["k8s_namespaces", "k8s_pods"])
+def k8s_ns_without_psa(facts: Facts, exp: dict) -> Outcome:
+    for pod in _j(facts, "k8s_pods"):
+        if (pod["metadata"].get("labels") or {}).get("component") == "kube-apiserver":
+            cmd = " ".join(c for ctr in _containers(pod) for c in (ctr.get("command") or []) + (ctr.get("args") or []))
+            if "--admission-control-config-file" in cmd:
+                return Outcome(Status.PASS, actual="cluster-wide admission configuration present (verify it sets PodSecurity defaults)")
+    skip = _excl(exp)
+    bad = [ns["metadata"]["name"] for ns in _j(facts, "k8s_namespaces")
+           if ns["metadata"]["name"] not in skip
+           and "pod-security.kubernetes.io/enforce" not in (ns["metadata"].get("labels") or {})]
+    return _offenders(bad, "namespaces without Pod Security enforcement labels")
+
+
+@check("k8s_ingress_tls", ["k8s_ingresses"])
+def k8s_ingress_tls(facts: Facts, exp: dict) -> Outcome:
+    skip = _excl(exp)
+    bad = [f"{i['metadata']['namespace']}/{i['metadata']['name']}" for i in _j(facts, "k8s_ingresses")
+           if i["metadata"]["namespace"] not in skip and not (i.get("spec") or {}).get("tls")]
+    return _offenders(bad, "ingresses without TLS")
+
+
+@check("k8s_nodeport", ["k8s_services"])
+def k8s_nodeport(facts: Facts, exp: dict) -> Outcome:
+    skip = _excl(exp)
+    bad = [f"{s['metadata']['namespace']}/{s['metadata']['name']}" for s in _j(facts, "k8s_services")
+           if s["metadata"]["namespace"] not in skip and (s.get("spec") or {}).get("type") == "NodePort"]
+    return _offenders(bad, "NodePort services")
+
+
+@check("k8s_version_support", ["k8s_version"])
+def k8s_version_support(facts: Facts, exp: dict) -> Outcome:
+    ver = json.loads(facts["k8s_version"].stdout or "{}").get("gitVersion", "")
+    m = re.match(r"v?(\d+)\.(\d+)", ver)
+    if not m:
+        return Outcome(Status.NOT_TESTED, actual=f"cannot parse version '{ver}'")
+    minor = f"{m.group(1)}.{m.group(2)}"
+    table = {k: (v if isinstance(v, date) else date.fromisoformat(str(v))) for k, v in exp["table"].items()}
+    key = lambda k: tuple(int(x) for x in k.split("."))  # noqa: E731
+    if key(minor) < min(key(k) for k in table):
+        return Outcome(Status.FAIL, actual=f"{ver}: older than every tracked supported release")
+    if minor in table:
+        expired = today() > table[minor]
+        return Outcome(Status.FAIL if expired else Status.PASS,
+                       actual=f"{ver}: upstream support {'ended' if expired else 'ends'} {table[minor]}")
+    return Outcome(Status.PASS, actual=f"{ver}: newer than the end-of-support table (update the table)")
+
+
 # ---- loading and evaluation ----------------------------------------------
 
 def load_rules(path: str | None = None) -> list[Rule]:
@@ -472,7 +727,7 @@ def load_rules(path: str | None = None) -> list[Rule]:
     for r in rules:
         if r.check not in CHECKS:
             raise ValueError(f"rule {r.id} references unknown check '{r.check}'")
-        unknown = [n for n in _needs(r) if n not in COLLECTORS]
+        unknown = [n for n in _needs(r) if n not in COLLECTORS and n not in CLUSTER_FACTS]
         if unknown:
             raise ValueError(f"rule {r.id} needs unknown collector(s): {unknown}")
     ids = [r.id for r in rules]
@@ -485,16 +740,19 @@ def needed_collectors(rules: list[Rule]) -> list[str]:
     return sorted({n for r in rules for n in _needs(r)})
 
 
-def evaluate(asset: Asset, facts: Facts, rules: list[Rule]) -> list[Finding]:
+def evaluate(asset, facts: Facts, rules: list[Rule], target: str = "host") -> list[Finding]:
     findings = []
     roles = roles_from(facts)
     for r in rules:
+        if target_of(r) != target:
+            continue
         fn = CHECKS[r.check][0]
         needs = _needs(r)
         missing = [n for n in needs if n not in facts or not facts[n].ok]
         app = applicable(r, roles)
         if app is False:
-            out = Outcome(Status.NOT_APPLICABLE, actual=f"{r.applies_to['service']} not detected")
+            out = Outcome(Status.NOT_APPLICABLE, actual=(f"{r.applies_to['service']} not detected" if "service" in r.applies_to
+                                                         else f"not applicable on {r.applies_to['unless_service']} hosts"))
         elif app is None:
             out = Outcome(Status.ERROR, actual="collection failed: roles (cannot tell if rule applies)")
         elif missing:

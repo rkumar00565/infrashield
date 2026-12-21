@@ -1,0 +1,107 @@
+# Kubernetes / RKE2 rules.
+#  * applies_to.service  -> node-level rules, run over SSH only on hosts where the role is detected
+#                           (kubelet, k8s-control-plane, etcd, rke2).
+#  * applies_to.target: cluster -> cluster-level rules, run over the Kubernetes API.
+# YAML 1.1: quote 'true'/'false'/'on'/'off' values.
+# Node flag rules read process arguments. When a flag is absent the setting may come from a config
+# file, so rules use if_absent: not_tested wherever a default is not known to be safe.
+rules:
+  # ---- kubelet (node) ----
+  - {id: KUB-001, title: Kubelet allows anonymous requests, category: kubelet, severity: high, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: anonymous-auth, forbidden_values: ['true'], if_absent: not_tested}, reversibility: manual}
+  - {id: KUB-002, title: Kubelet authorization mode is AlwaysAllow, category: kubelet, severity: critical, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: authorization-mode, forbidden_tokens: [alwaysallow], if_absent: not_tested}, reversibility: manual}
+  - {id: KUB-003, title: Kubelet read-only port enabled, category: kubelet, severity: medium, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: read-only-port, allowed: ['0'], if_absent: pass}, reversibility: manual}
+  - {id: KUB-004, title: Kubelet does not protect kernel defaults, category: kubelet, severity: medium, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: protect-kernel-defaults, allowed: ['true'], if_absent: not_tested}, reversibility: manual}
+  - {id: KUB-005, title: Kubelet streaming connections never time out, category: kubelet, severity: low, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: streaming-connection-idle-timeout, forbidden_values: ['0', 0s], if_absent: pass}, reversibility: manual}
+  - {id: KUB-006, title: Kubelet does not manage iptables chains, category: kubelet, severity: low, applies_to: {service: kubelet}, check: process_flag,
+     expected: {component: kubelet, flag: make-iptables-util-chains, forbidden_values: ['false'], if_absent: pass}, reversibility: manual}
+
+  # ---- kube-apiserver (control plane nodes) ----
+  - {id: APS-001, title: API server allows anonymous requests, category: apiserver, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: anonymous-auth, allowed: ['false'], if_absent: fail}, reversibility: manual}
+  - {id: APS-002, title: API server authorization mode lacks RBAC or allows everything, category: apiserver, severity: critical, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: authorization-mode, must_contain: [rbac], forbidden_tokens: [alwaysallow], if_absent: fail}, reversibility: manual}
+  - {id: APS-003, title: API server profiling enabled, category: apiserver, severity: low, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: profiling, allowed: ['false'], if_absent: fail}, reversibility: manual}
+  - {id: APS-004, title: API server audit log not configured, category: apiserver, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: audit-log-path, if_absent: fail}, reversibility: manual}
+  - {id: APS-005, title: API server audit log retention under 30 days, category: apiserver, severity: low, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: audit-log-maxage, min: 30, if_absent: fail}, reversibility: manual}
+  - {id: APS-006, title: API server keeps fewer than 10 audit log backups, category: apiserver, severity: low, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: audit-log-maxbackup, min: 10, if_absent: fail}, reversibility: manual}
+  - {id: APS-007, title: API server does not verify kubelet certificates, category: apiserver, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: kubelet-certificate-authority, if_absent: fail}, reversibility: manual}
+  - {id: APS-008, title: Secrets encryption at rest not configured, category: apiserver, severity: high, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: encryption-provider-config, if_absent: fail}, reversibility: manual}
+  - {id: APS-009, title: NodeRestriction admission plugin not enabled, category: apiserver, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: enable-admission-plugins, must_contain: [noderestriction], if_absent: fail}, reversibility: manual}
+  - {id: APS-010, title: API server service-account lookup disabled, category: apiserver, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: service-account-lookup, forbidden_values: ['false'], if_absent: pass}, reversibility: manual}
+  - {id: APS-011, title: API server uses a static token file, category: apiserver, severity: high, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-apiserver, flag: token-auth-file, must_be_absent: true}, reversibility: manual}
+  - {id: KCM-001, title: Controller manager profiling enabled, category: controller-manager, severity: low, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-controller-manager, flag: profiling, allowed: ['false'], if_absent: fail}, reversibility: manual}
+  - {id: KCM-002, title: Controller manager does not use per-controller service account credentials, category: controller-manager, severity: medium, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-controller-manager, flag: use-service-account-credentials, allowed: ['true'], if_absent: fail}, reversibility: manual}
+  - {id: SCH-001, title: Scheduler profiling enabled, category: scheduler, severity: low, applies_to: {service: k8s-control-plane}, check: process_flag,
+     expected: {component: kube-scheduler, flag: profiling, allowed: ['false'], if_absent: fail}, reversibility: manual}
+
+  # ---- etcd (flags may live in a config file, so absent is not a failure) ----
+  - {id: ETC-001, title: etcd does not require client certificates, category: etcd, severity: high, applies_to: {service: etcd}, check: process_flag,
+     expected: {component: etcd, flag: client-cert-auth, allowed: ['true'], if_absent: not_tested}, reversibility: manual}
+  - {id: ETC-002, title: etcd does not require peer client certificates, category: etcd, severity: high, applies_to: {service: etcd}, check: process_flag,
+     expected: {component: etcd, flag: peer-client-cert-auth, allowed: ['true'], if_absent: not_tested}, reversibility: manual}
+  - {id: ETC-003, title: etcd uses self-signed auto TLS for clients, category: etcd, severity: medium, applies_to: {service: etcd}, check: process_flag,
+     expected: {component: etcd, flag: auto-tls, forbidden_values: ['true'], if_absent: pass}, reversibility: manual}
+  - {id: ETC-004, title: etcd uses self-signed auto TLS for peers, category: etcd, severity: medium, applies_to: {service: etcd}, check: process_flag,
+     expected: {component: etcd, flag: peer-auto-tls, forbidden_values: ['true'], if_absent: pass}, reversibility: manual}
+
+  # ---- RKE2 node files and settings (need the rke2-perms / rke2-config helpers) ----
+  - {id: RKE-001, title: RKE2 admin kubeconfig permissions too open, category: rke2, severity: high, applies_to: {service: rke2}, check: file_mode,
+     expected: {fact: rke2_perms, path: /etc/rancher/rke2/rke2.yaml, max_mode: '600', owner: root}, reversibility: reversible}
+  - {id: RKE-002, title: RKE2 config file permissions too open (may contain the join token), category: rke2, severity: medium, applies_to: {service: rke2}, check: file_mode,
+     expected: {fact: rke2_perms, path: /etc/rancher/rke2/config.yaml, max_mode: '600', owner: root}, reversibility: reversible}
+  - {id: RKE-003, title: RKE2 server join token file permissions too open, category: rke2, severity: high, applies_to: {service: rke2}, check: file_mode,
+     expected: {fact: rke2_perms, path: /var/lib/rancher/rke2/server/token, max_mode: '600', owner: root}, reversibility: reversible}
+  - {id: RKE-004, title: RKE2 TLS private key permissions too open, category: rke2, severity: high, applies_to: {service: rke2}, check: file_mode,
+     expected: {fact: rke2_perms, path_glob: /var/lib/rancher/rke2/server/tls/*.key, max_mode: '600', owner: root}, reversibility: reversible}
+  - {id: RKE-005, title: RKE2 etcd data directory permissions too open, category: rke2, severity: medium, applies_to: {service: rke2}, check: file_mode,
+     expected: {fact: rke2_perms, path: /var/lib/rancher/rke2/server/db/etcd, max_mode: '700'}, reversibility: reversible}
+  - {id: RKE-006, title: RKE2 not configured with a CIS hardening profile, category: rke2, severity: medium, applies_to: {service: rke2}, check: fact_regex,
+     expected: {fact: rke2_config, pattern: '^\s*profile:\s*["'']?cis', must_match: true}, reversibility: manual}
+  - {id: RKE-007, title: vm.overcommit_memory not 1 (required by kubelet protect-kernel-defaults), category: rke2, severity: low, applies_to: {service: rke2}, check: sysctl_equals,
+     expected: {key: vm.overcommit_memory, allowed: ['1']}, reversibility: reversible}
+  - {id: RKE-008, title: kernel.panic_on_oops not 1, category: rke2, severity: low, applies_to: {service: rke2}, check: sysctl_equals,
+     expected: {key: kernel.panic_on_oops, allowed: ['1']}, reversibility: reversible}
+  - {id: RKE-009, title: kernel.panic not 10, category: rke2, severity: low, applies_to: {service: rke2}, check: sysctl_equals,
+     expected: {key: kernel.panic, allowed: ['10']}, reversibility: reversible}
+  - {id: RKE-010, title: vm.panic_on_oom not 0, category: rke2, severity: low, applies_to: {service: rke2}, check: sysctl_equals,
+     expected: {key: vm.panic_on_oom, allowed: ['0']}, reversibility: reversible}
+
+  # ---- cluster-level (Kubernetes API) ----
+  - {id: CLU-001, title: cluster-admin granted to non-system subjects (review), category: rbac, severity: medium, applies_to: {target: cluster}, check: k8s_cluster_admin, expected: {}, reversibility: manual}
+  - {id: CLU-002, title: Roles with wildcard verbs and resources (review), category: rbac, severity: high, applies_to: {target: cluster}, check: k8s_wildcard_roles, expected: {}, reversibility: manual}
+  - {id: CLU-003, title: Roles that can read Secrets (review), category: rbac, severity: medium, applies_to: {target: cluster}, check: k8s_secret_readers, expected: {}, reversibility: manual}
+  - {id: CLU-004, title: Access granted to anonymous or unauthenticated users, category: rbac, severity: high, applies_to: {target: cluster}, check: k8s_anonymous_bindings, expected: {}, reversibility: manual}
+  - {id: CLU-005, title: Roles granted to default service accounts, category: rbac, severity: medium, applies_to: {target: cluster}, check: k8s_default_sa_bindings, expected: {}, reversibility: manual}
+  - {id: CLU-006, title: Default service accounts auto-mount API tokens, category: rbac, severity: low, applies_to: {target: cluster}, check: k8s_default_sa_automount, expected: {}, reversibility: manual}
+  - {id: CLU-007, title: Namespaces without any NetworkPolicy, category: network, severity: medium, applies_to: {target: cluster}, check: k8s_ns_without_netpol, expected: {}, reversibility: manual}
+  - {id: CLU-008, title: Namespaces without Pod Security enforcement labels, category: pod-security, severity: low, applies_to: {target: cluster}, check: k8s_ns_without_psa, expected: {}, reversibility: manual}
+  - {id: CLU-009, title: Privileged containers, category: pod-security, severity: high, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: privileged}, reversibility: manual}
+  - {id: CLU-010, title: Pods sharing the host PID or IPC namespace, category: pod-security, severity: high, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: host_pid_ipc}, reversibility: manual}
+  - {id: CLU-011, title: Pods using the host network, category: pod-security, severity: medium, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: host_network}, reversibility: manual}
+  - {id: CLU-012, title: Pods mounting hostPath volumes, category: pod-security, severity: medium, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: host_path}, reversibility: manual}
+  - {id: CLU-013, title: Containers explicitly running as root, category: pod-security, severity: medium, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: run_as_root}, reversibility: manual}
+  - {id: CLU-014, title: Containers allowing privilege escalation, category: pod-security, severity: low, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: priv_escalation}, reversibility: manual}
+  - {id: CLU-015, title: Containers adding dangerous Linux capabilities, category: pod-security, severity: high, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: dangerous_caps}, reversibility: manual}
+  - {id: CLU-016, title: Containers using mutable image tags (latest or untagged), category: supply-chain, severity: low, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: latest_tag}, reversibility: manual}
+  - {id: CLU-017, title: Workloads running in the default namespace, category: pod-security, severity: low, applies_to: {target: cluster}, check: k8s_pods, expected: {predicate: default_namespace}, reversibility: manual}
+  - {id: CLU-018, title: Services exposed through NodePort (review), category: network, severity: low, applies_to: {target: cluster}, check: k8s_nodeport, expected: {}, reversibility: manual}
+  - {id: CLU-019, title: Ingresses without TLS, category: network, severity: medium, applies_to: {target: cluster}, check: k8s_ingress_tls, expected: {}, reversibility: manual}
+  - {id: CLU-020, title: Kubernetes version past upstream end of support, category: patching, severity: high, applies_to: {target: cluster}, check: k8s_version_support,
+     expected: {table: {'1.28': '2024-10-28', '1.29': '2025-02-28', '1.30': '2025-06-28', '1.31': '2025-10-28', '1.32': '2026-02-28', '1.33': '2026-06-28', '1.34': '2026-10-27'}},
+     reversibility: manual}

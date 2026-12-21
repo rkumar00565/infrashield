@@ -1,8 +1,8 @@
 # InfraShield
 
-Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 124 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
+Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 178 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 54 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes assessment, and the web UI are **not built yet**.
+> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 78 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes assessment, and the web UI are **not built yet**.
 
 ## Where things run
 
@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 54 passed
+uv run pytest            # expect: 78 passed
 uv run infrashield --help
 ```
 
@@ -62,13 +62,27 @@ sh onboard.sh revoke      # remove all access again
 `install` does exactly this, and nothing else:
 1. Creates user `infrashield` with a locked password (key login only).
 2. Authorises your public key with port/X11/agent forwarding and PTY disabled (and `from=` if you gave `--source`).
-3. Installs six fixed root-owned helpers in `/usr/local/libexec/infrashield/`: `sshd-config`, `empty-passwords`, `run-lynis`, `run-trivy`, `nginx-config` (`nginx -T`) and `haproxy-config` (prints `/etc/haproxy/haproxy.cfg` and `conf.d/*.cfg`).
-4. Adds `/etc/sudoers.d/infrashield` allowing sudo for **only those six helpers, with no arguments**. It is checked with `visudo -cf` before installing.
+3. Installs eight fixed root-owned helpers in `/usr/local/libexec/infrashield/`: `sshd-config`, `empty-passwords`, `run-lynis`, `run-trivy`, `nginx-config` (`nginx -T`) and `haproxy-config` (prints `/etc/haproxy/haproxy.cfg` and `conf.d/*.cfg`), `rke2-perms` (`stat` on RKE2 files) and `rke2-config` (prints `/etc/rancher/rke2/config.yaml*` with token/secret/password lines removed).
+4. Adds `/etc/sudoers.d/infrashield` allowing sudo for **only those eight helpers, with no arguments**. It is checked with `visudo -cf` before installing.
 5. Prints the server's SSH host key fingerprints. **Ask the client to send these to you** (use a channel other than the SSH connection itself).
 
 It does not change `sshd_config`, open ports, or install scanners.
 
-**3c. Kubernetes (optional):** `uv run infrashield onboard k8s --out infrashield-rbac.yaml`, then the cluster admin reviews and runs `kubectl apply -f infrashield-rbac.yaml`. It is read-only and excludes Secrets and `pods/exec`.
+**3c. Kubernetes (optional, for cluster-level checks):**
+
+```bash
+uv run infrashield onboard k8s --out infrashield-rbac.yaml     # operator machine
+kubectl apply -f infrashield-rbac.yaml                         # cluster admin, after reviewing it
+```
+The ClusterRole is read-only and lists exactly what InfraShield reads: nodes, namespaces, pods, services, service accounts, RBAC objects, network policies and ingresses. **No Secrets, no ConfigMaps, no `pods/exec`, no write verbs.** The cluster admin then creates a short-lived token and a kubeconfig for you:
+```bash
+TOKEN=$(kubectl create token infrashield-assessor -n infrashield --duration=24h)
+kubectl config set-cluster prod --server=https://API:6443 --certificate-authority=ca.crt --embed-certs=true --kubeconfig=infrashield-kubeconfig.yaml
+kubectl config set-credentials infrashield --token="$TOKEN" --kubeconfig=infrashield-kubeconfig.yaml
+kubectl config set-context infrashield --cluster=prod --user=infrashield --kubeconfig=infrashield-kubeconfig.yaml
+chmod 600 infrashield-kubeconfig.yaml
+```
+Keep that file on the operator machine only (it holds the token). InfraShield **rejects** kubeconfigs that use `exec` credential plugins or `insecure-skip-tls-verify`.
 
 ## 4. Import the inventory (operator machine)
 
@@ -88,6 +102,16 @@ assets:
     groups: [web, production]
 ```
 For `auth: cert` also set `cert_path`. For `auth: agent`, no key file is needed.
+
+Kubernetes clusters go in the same file (path to a kubeconfig only; credentials are never stored in the inventory):
+```yaml
+clusters:
+  - id: rke2-prod
+    kubeconfig: /secure/path/infrashield-kubeconfig.yaml
+    context: infrashield        # optional
+    environment: production
+    groups: [production]
+```
 
 ```bash
 uv run infrashield inventory import --file servers.yaml
@@ -143,7 +167,7 @@ uv run infrashield scan --group production --tools lynis,trivy
 ```bash
 uv run infrashield findings --scan 1                 # FAIL findings, worst first
 uv run infrashield findings --scan 1 --status ERROR  # or NOT_TESTED, PASS, ...
-uv run infrashield rules                             # list all 124 rules
+uv run infrashield rules                             # list all 178 rules
 ```
 
 ## 8. Report
@@ -174,11 +198,16 @@ uv run infrashield scan --group production --tools lynis,trivy
 uv run infrashield report --scan 1 --out report.html
 ```
 
-## What it checks (124 rules)
+## What it checks (178 rules)
 
 SSH daemon settings and crypto, network sysctl hardening, exposed risky ports, kernel hardening, file permissions (shadow, sudoers, SSH host keys, cron, Docker socket), world-writable/unowned/unexpected-SUID files, account hygiene (UID 0, empty/duplicate/legacy entries, login.defs, PAM quality and lockout), services (time sync, auditd, firewall, logging, AppArmor/SELinux, auto-updates), mount options, pending security updates, reboot pending, and OS end-of-support.
 
-**NGINX (12 rules) and HAProxy (11 rules)** run only on hosts where the service is detected (`nginx` / `haproxy` found on the host); on other hosts they show as not applicable and are hidden from the report's host tables and left out of the coverage percentage. NGINX checks read the effective config (`nginx -T`): version disclosure, deprecated TLS protocols, directory listing, HSTS and security headers, rate/connection limits, worker user, keep-alive, session tickets, config file permissions. HAProxy checks read `haproxy.cfg`: chroot, non-root user, minimum TLS version, unauthenticated or default-credential stats page, logging, timeouts, maxconn, HSTS, DH parameter size, file permissions, HTTP-to-HTTPS redirect. Limits: header rules look for the directive anywhere in the config and do not model NGINX `add_header` inheritance or per-frontend HAProxy scoping; HAProxy is read from the default path only; TLS cipher and certificate checks are left to testssl.sh (not integrated yet). Re-run `onboard script` and have clients re-run `onboard.sh install` to get the two new helpers; without them these rules report `ERROR`, not a pass.
+**Kubernetes and RKE2 (54 rules)** come in two kinds:
+- **Node-level (34 rules, over SSH)**, applied only on hosts where the role is detected (`kubelet`, `k8s-control-plane` = kube-apiserver process, `etcd`, `rke2`). They read the process arguments of kubelet, kube-apiserver, controller-manager, scheduler and etcd, plus RKE2 file permissions, the RKE2 config (profile) and the kernel settings RKE2's CIS profile expects. When a flag is not on the command line (it may come from a config file) the result is `NOT_TESTED`, not a failure, except where the Kubernetes default is known to be unsafe. etcd rules in particular are usually `NOT_TESTED` on RKE2 because it uses a config file. Plain-Linux rules that clash with Kubernetes (IP forwarding, kubelet/etcd ports) are automatically not applicable on Kubernetes nodes.
+- **Cluster-level (20 rules, over the Kubernetes API)**, run when a `clusters:` entry is in the inventory (`scan` includes clusters automatically, filtered by `--group`): cluster-admin and wildcard RBAC, Secret readers, anonymous access, default service accounts, NetworkPolicy and Pod Security coverage, privileged / host-namespace / hostPath / root / escalation / dangerous-capability / mutable-tag workloads, NodePort services, ingress TLS, and Kubernetes version support. System namespaces (`kube-system`, `kube-public`, `kube-node-lease`) are excluded from workload rules. Several rules are labelled *review*: they list things a human must judge (for example Rancher-created roles or intended cluster-admin users), not automatic defects. The version table in CLU-020 is maintained by hand.
+- K3s and managed control planes (EKS, GKE, AKS) are not covered at node level. Pod Security is judged by namespace labels unless the API server has a cluster-wide admission config.
+
+**NGINX (12 rules) and HAProxy (11 rules)** run only on hosts where the service is detected (`nginx` / `haproxy` found on the host); on other hosts they show as not applicable and are hidden from the report's host tables and left out of the coverage percentage. NGINX checks read the effective config (`nginx -T`): version disclosure, deprecated TLS protocols, directory listing, HSTS and security headers, rate/connection limits, worker user, keep-alive, session tickets, config file permissions. HAProxy checks read `haproxy.cfg`: chroot, non-root user, minimum TLS version, unauthenticated or default-credential stats page, logging, timeouts, maxconn, HSTS, DH parameter size, file permissions, HTTP-to-HTTPS redirect. Limits: header rules look for the directive anywhere in the config and do not model NGINX `add_header` inheritance or per-frontend HAProxy scoping; HAProxy is read from the default path only; TLS cipher and certificate checks are left to testssl.sh (not integrated yet). Re-run `onboard script` and have clients re-run `onboard.sh install` to get the newer helpers; without them these rules report `ERROR`, not a pass.
 
 Rule results: `PASS`, `FAIL`, `ERROR` (collection failed), `NOT_APPLICABLE`, `NOT_TESTED` (no evidence). Anything not `PASS` or `FAIL` is unknown, not compliant.
 
@@ -196,7 +225,7 @@ Known noise: IP forwarding and kubelet/etcd port rules fire on legitimate Kubern
 
 ## Not built yet
 
-Hardening/remediation engine, Kubernetes assessment, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
+Hardening/remediation engine, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
 
 ## Project layout
 
@@ -208,6 +237,7 @@ src/infrashield/
   adapters.py       Lynis, Trivy        scan.py        scan runner
   report.py + templates/   HTML report  onboarding.py  client script + k8s RBAC
   store.py          SQLite              redact.py      secret redaction
+  k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              54 tests
+tests/              78 tests
 ```

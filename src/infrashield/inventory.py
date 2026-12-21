@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from .models import Asset
+from .models import Asset, Cluster
 
 MAX_BYTES = 5 * 1024 * 1024
 
@@ -47,6 +47,7 @@ class ImportResult:
     assets: list[Asset] = field(default_factory=list)
     rejected: list[tuple[str, str]] = field(default_factory=list)  # (label, reason)
     warnings: list[str] = field(default_factory=list)
+    clusters: list[Cluster] = field(default_factory=list)
 
 
 def _slug(text: str) -> str:
@@ -117,7 +118,20 @@ def _dedupe(res: ImportResult) -> None:
 def parse_yaml(text: str) -> ImportResult:
     res = ImportResult()
     data = yaml.safe_load(text)
+    if isinstance(data, dict):
+        for i, c in enumerate(data.get("clusters") or []):
+            label = str(c.get("id") or c.get("name") or f"cluster {i}") if isinstance(c, dict) else f"cluster {i}"
+            try:
+                if not isinstance(c, dict) or "kubeconfig" not in c:
+                    raise ValueError("cluster needs an 'id' and a 'kubeconfig' path")
+                if any(k in c for k in ("token", "password", "client_key", "certificate_authority_data")):
+                    raise ValueError("credentials must live in the kubeconfig file, not the inventory")
+                res.clusters.append(Cluster(**{**c, "groups": _listify(c.get("groups"))}))
+            except (ValidationError, ValueError, TypeError) as e:
+                res.rejected.append((label, str(e).splitlines()[0]))
     items = data.get("assets", []) if isinstance(data, dict) else data
+    if items is None and isinstance(data, dict):
+        items = []
     if not isinstance(items, list):
         res.rejected.append(("file", "expected a list of assets or an 'assets:' key"))
         return res

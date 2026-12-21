@@ -23,6 +23,16 @@ HELPERS = {
         '  if [ -f "$f" ]; then cat "$f"; fi\n'
         "done"
     ),
+    "rke2-perms": (
+        "stat -c '%a %U %G %n' /etc/rancher/rke2/config.yaml /etc/rancher/rke2/rke2.yaml "
+        "/var/lib/rancher/rke2/server/token /var/lib/rancher/rke2/server/tls "
+        "/var/lib/rancher/rke2/server/tls/*.key /var/lib/rancher/rke2/server/db/etcd 2>/dev/null || true"
+    ),
+    "rke2-config": (
+        "for f in /etc/rancher/rke2/config.yaml /etc/rancher/rke2/config.yaml.d/*.yaml; do\n"
+        '  if [ -f "$f" ]; then grep -Eiv \'(token|secret|password)\' "$f" || true; fi\n'
+        "done"
+    ),
     "run-trivy": "exec trivy rootfs --quiet --format json --scanners vuln --severity CRITICAL,HIGH,MEDIUM /",
 }
 
@@ -139,7 +149,7 @@ def _indent(text: str, n: int = 2) -> str:
 
 
 K8S_RBAC = """# Read-only access for InfraShield. Review before applying: kubectl apply -f this.yaml
-# Deliberately excludes Secrets, pods/exec, pods/portforward and all write verbs.
+# Exactly what InfraShield lists, nothing more. No Secrets, ConfigMaps, pods/exec or write verbs.
 apiVersion: v1
 kind: Namespace
 metadata: {name: infrashield}
@@ -153,25 +163,13 @@ kind: ClusterRole
 metadata: {name: infrashield-readonly}
 rules:
   - apiGroups: [""]
-    resources: [nodes, namespaces, pods, services, endpoints, serviceaccounts, configmaps, resourcequotas, limitranges]
-    verbs: [get, list]
-  - apiGroups: [apps]
-    resources: [deployments, daemonsets, statefulsets, replicasets]
-    verbs: [get, list]
-  - apiGroups: [batch]
-    resources: [jobs, cronjobs]
-    verbs: [get, list]
-  - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies, ingresses, ingressclasses]
+    resources: [nodes, namespaces, pods, services, serviceaccounts]
     verbs: [get, list]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list]
-  - apiGroups: [policy]
-    resources: [poddisruptionbudgets]
-    verbs: [get, list]
-  - apiGroups: [admissionregistration.k8s.io]
-    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations, validatingadmissionpolicies]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingresses]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

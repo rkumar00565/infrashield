@@ -5,10 +5,14 @@ import json
 import sqlite3
 from pathlib import Path
 
-from .models import Asset, Finding
+from .models import Asset, Cluster, Finding
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assets (
+  id TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clusters (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
 );
@@ -80,6 +84,16 @@ class Store:
         rows = self.db.execute("SELECT data FROM assets ORDER BY id").fetchall()
         assets = [Asset.model_validate_json(r["data"]) for r in rows]
         return [a for a in assets if group is None or group in a.groups]
+
+    def upsert_cluster(self, c: Cluster) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO clusters(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+                            (c.id, c.model_dump_json()))
+
+    def list_clusters(self, group: str | None = None) -> list[Cluster]:
+        rows = self.db.execute("SELECT data FROM clusters ORDER BY id").fetchall()
+        cs = [Cluster.model_validate_json(r["data"]) for r in rows]
+        return [c for c in cs if group is None or group in c.groups]
 
     # findings
     def start_scan(self, profile: str, tools: tuple[str, ...] = ()) -> int:

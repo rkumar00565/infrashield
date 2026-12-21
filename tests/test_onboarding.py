@@ -26,7 +26,7 @@ def test_sudoers_only_fixed_helpers():
     lines = [l for l in s.splitlines() if "NOPASSWD" in l and l.startswith("infrashield ")]
     assert len(lines) == len(onboarding.HELPERS)
     for l in lines:
-        assert re.fullmatch(r"infrashield ALL=\(root\) NOPASSWD: /usr/local/libexec/infrashield/[a-z-]+ \"\"", l), l
+        assert re.fullmatch(r"infrashield ALL=\(root\) NOPASSWD: /usr/local/libexec/infrashield/[a-z0-9-]+ \"\"", l), l
     assert "*" not in "".join(lines) and "ALL=(ALL)" not in s
 
 
@@ -49,9 +49,9 @@ def test_rejects_bad_params(kw):
 
 
 def test_collectors_use_only_installed_helpers():
-    used = set(re.findall(r"libexec/infrashield/([a-z-]+)", " ".join(collectors.COLLECTORS.values())))
+    used = set(re.findall(r"libexec/infrashield/([a-z0-9-]+)", " ".join(collectors.COLLECTORS.values())))
     from infrashield import adapters
-    used |= set(re.findall(r"libexec/infrashield/([a-z-]+)", adapters.LYNIS_CMD + adapters.TRIVY_CMD))
+    used |= set(re.findall(r"libexec/infrashield/([a-z0-9-]+)", adapters.LYNIS_CMD + adapters.TRIVY_CMD))
     assert used and used <= set(onboarding.HELPERS)
 
 

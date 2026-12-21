@@ -4,8 +4,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from . import adapters, collectors, connectivity, engine
-from .models import Asset, Finding
+from . import adapters, collectors, connectivity, engine, k8s
+from .models import Asset, Cluster, Finding
 from .store import Store
 
 
@@ -25,7 +25,7 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
     try:
         facts = await collectors.collect(conn, ["roles"])  # detect services first
         roles = engine.roles_from(facts)
-        active = [r for r in rules if engine.applicable(r, roles) is True]
+        active = [r for r in rules if engine.target_of(r) == "host" and engine.applicable(r, roles) is True]
         wanted = [n for n in engine.needed_collectors(active) if n not in facts]
         facts.update(await collectors.collect(conn, wanted))
         found = engine.evaluate(asset, facts, rules)
@@ -34,6 +34,24 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
         return HostResult(asset.id, True, findings=found)
     finally:
         conn.close()
+
+
+async def scan_cluster(cluster: Cluster, rules) -> HostResult:
+    try:
+        facts = await k8s.collect_cluster(cluster)
+    except Exception as e:  # noqa: BLE001 - unreachable or invalid clusters are recorded, never marked compliant
+        return HostResult(cluster.id, False, f"{type(e).__name__}: {e}")
+    return HostResult(cluster.id, True, findings=engine.evaluate(cluster, facts, rules, target="cluster"))
+
+
+async def scan_clusters(clusters: list[Cluster], rules, concurrency: int = 3) -> list[HostResult]:
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(c: Cluster) -> HostResult:
+        async with sem:
+            return await scan_cluster(c, rules)
+
+    return await asyncio.gather(*(one(c) for c in clusters))
 
 
 async def scan_all(assets: list[Asset], rules, concurrency: int = 10, tools: tuple[str, ...] = ()) -> list[HostResult]:

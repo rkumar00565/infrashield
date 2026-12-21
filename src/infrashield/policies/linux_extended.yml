@@ -235,9 +235,10 @@ rules:
     ports: [111, 2049, 139, 445]
   reversibility: manual
 - id: NET-013
-  title: etcd or kubelet port exposed (expected on some Kubernetes nodes)
+  title: etcd or kubelet port exposed on a non-loopback address
   category: network
   severity: medium
+  applies_to: {unless_service: kubelet}
   check: no_public_listener
   expected:
     ports: [2379, 2380, 10250, 10255]

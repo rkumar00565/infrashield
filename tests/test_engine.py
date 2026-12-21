@@ -1,5 +1,5 @@
 from infrashield import engine
-from infrashield.collectors import COLLECTORS, Fact
+from infrashield.collectors import CLUSTER_FACTS, COLLECTORS, Fact
 from infrashield.models import Asset, Status
 
 ASSET = Asset(id="t", host="1.2.3.4")
@@ -83,7 +83,7 @@ def test_rules_load():
     rules = engine.load_rules()
     assert len(rules) >= 100
     for r in rules:  # every check's collectors must exist
-        assert not [n for n in engine._needs(r) if n not in COLLECTORS], r.id
+        assert not [n for n in engine._needs(r) if n not in COLLECTORS and n not in CLUSTER_FACTS], r.id
 
 
 def test_known_good_has_no_failures():

@@ -29,8 +29,10 @@ def inventory_import(file: Path = typer.Option(..., "--file", exists=True, reada
         if existing:  # keep operator-verified host key across re-imports
             a.host_key, a.host_key_fingerprint = existing.host_key, existing.host_key_fingerprint
         store.upsert_asset(a)
-    store.audit("cli", "inventory.import", f"{file.name}: {len(res.assets)} ok, {len(res.rejected)} rejected")
-    console.print(f"[green]Imported {len(res.assets)} asset(s)[/green]")
+    for c in res.clusters:
+        store.upsert_cluster(c)
+    store.audit("cli", "inventory.import", f"{file.name}: {len(res.assets)} assets, {len(res.clusters)} clusters, {len(res.rejected)} rejected")
+    console.print(f"[green]Imported {len(res.assets)} asset(s), {len(res.clusters)} cluster(s)[/green]")
     for label, reason in res.rejected:
         console.print(f"[red]Rejected[/red] {label}: {reason}")
     for w in res.warnings:
@@ -46,6 +48,12 @@ def inventory_list(group: str | None = typer.Option(None), db: Path = DB_OPTION)
         t.add_row(a.id, a.host, str(a.port), a.username, a.auth, a.environment,
                   ",".join(a.groups), "pinned" if a.host_key else "[red]not pinned[/red]")
     console.print(t)
+    clusters = store.list_clusters(group)
+    if clusters:
+        ct = Table("Cluster", "Kubeconfig", "Context", "Env", "Groups")
+        for c in clusters:
+            ct.add_row(c.id, c.kubeconfig, c.context or "-", c.environment, ",".join(c.groups))
+        console.print(ct)
 
 
 @inv_app.command("validate")
@@ -103,8 +111,9 @@ def scan(group: str | None = typer.Option(None), profile: str = typer.Option("pr
     """Run the read-only assessment. Exit 0 clean, 1 findings, 2 incomplete."""
     store = Store(db)
     assets = store.list_assets(group)
-    if not assets:
-        console.print("[red]No assets.[/red]")
+    clusters = store.list_clusters(group)
+    if not assets and not clusters:
+        console.print("[red]No assets or clusters.[/red]")
         raise typer.Exit(2)
     tool_list = tuple(t.strip() for t in tools.split(",") if t.strip())
     bad = [t for t in tool_list if t not in adapters.ADAPTERS]
@@ -112,7 +121,9 @@ def scan(group: str | None = typer.Option(None), profile: str = typer.Option("pr
         console.print(f"[red]Unknown tool(s): {', '.join(bad)}[/red]")
         raise typer.Exit(2)
     rules = engine.load_rules()
-    results = asyncio.run(scanner.scan_all(assets, rules, tools=tool_list))
+    results = asyncio.run(scanner.scan_all(assets, rules, tools=tool_list)) if assets else []
+    if clusters:
+        results += asyncio.run(scanner.scan_clusters(clusters, rules))
     scan_id = scanner.persist(store, profile, results, tool_list)
     fails = errors = 0
     t = Table("Asset", "Reachable", "Fail", "Error", "Not tested", "Pass")

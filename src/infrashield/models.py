@@ -72,6 +72,24 @@ class Asset(BaseModel):
         return v
 
 
+class Cluster(BaseModel):
+    """A Kubernetes cluster scanned through its API with a read-only kubeconfig."""
+
+    id: str
+    name: str = ""
+    kubeconfig: str  # path only; credentials are never stored in the inventory
+    context: str | None = None
+    environment: str = "unknown"
+    groups: list[str] = Field(default_factory=list)
+
+    @field_validator("id")
+    @classmethod
+    def _safe_id(cls, v: str) -> str:
+        if not v or not all(c.isalnum() or c in "-_." for c in v):
+            raise ValueError("id must be alphanumeric, '-', '_' or '.'")
+        return v
+
+
 class Rule(BaseModel):
     id: str
     title: str

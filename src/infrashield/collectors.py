@@ -18,6 +18,12 @@ SERVICE_UNITS = (
     "named slapd squid dovecot unattended-upgrades dnf-automatic.timer dnf-automatic-install.timer"
 )
 
+CLUSTER_FACTS = [
+    "k8s_version", "k8s_nodes", "k8s_namespaces", "k8s_pods", "k8s_services", "k8s_serviceaccounts",
+    "k8s_clusterroles", "k8s_clusterrolebindings", "k8s_roles", "k8s_rolebindings",
+    "k8s_networkpolicies", "k8s_ingresses",
+]  # filled by infrashield.k8s over the API, not by SSH commands
+
 COLLECTORS: dict[str, str] = {
     "os_release": "cat /etc/os-release",
     "kernel": "uname -r",
@@ -34,13 +40,23 @@ COLLECTORS: dict[str, str] = {
     "empty_password_accounts": "sudo -n /usr/local/libexec/infrashield/empty-passwords",
     "roles": (
         'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin:/usr/local/bin"; '
-        "for b in nginx haproxy; do command -v $b >/dev/null 2>&1 && echo $b; done; true"
+        "for b in nginx haproxy; do command -v $b >/dev/null 2>&1 && echo $b; done; "
+        "ps -eo comm= | awk '$1==\"kubelet\"{print \"kubelet\"} $1==\"kube-apiserver\"{print \"k8s-control-plane\"} "
+        "$1==\"etcd\"{print \"etcd\"}' | sort -u; "
+        "[ -d /var/lib/rancher/rke2 ] && echo rke2; [ -d /var/lib/rancher/k3s ] && echo k3s; "
+        "[ -d /etc/kubernetes/manifests ] && echo kubeadm; true"
     ),
     "nginx_config": (
         "sudo -n /usr/local/libexec/infrashield/nginx-config 2>/dev/null || "
         '(PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"; nginx -T 2>/dev/null)'
     ),
     "haproxy_config": "sudo -n /usr/local/libexec/infrashield/haproxy-config 2>/dev/null || cat /etc/haproxy/haproxy.cfg 2>/dev/null",
+    "k8s_procs": (
+        "ps -eo args= | awk '{n=split($1,a,\"/\"); b=a[n]; if (b ~ /^(kubelet|kube-apiserver|"
+        "kube-controller-manager|kube-scheduler|etcd|kube-proxy)$/) print}'"
+    ),
+    "rke2_perms": "sudo -n /usr/local/libexec/infrashield/rke2-perms",
+    "rke2_config": "sudo -n /usr/local/libexec/infrashield/rke2-config",
     "login_defs": "grep -Ev '^[[:space:]]*(#|$)' /etc/login.defs",
     "lsmod": "lsmod | awk 'NR>1{print $1}'",
     "mounts": "findmnt -rn -o TARGET,OPTIONS",
@@ -81,7 +97,7 @@ Facts = dict[str, Fact]
 
 # Collectors whose legitimate output may be empty (success = exit status 0).
 EMPTY_OK = {
-    "roles",
+    "roles", "rke2_config",
     "empty_password_accounts", "pending_security_updates", "system_accts_shells", "dup_uids", "dup_users",
     "passwd_nonshadow", "reboot_required", "rhosts", "world_writable", "unowned", "suid_files", "pam_policy",
 }
