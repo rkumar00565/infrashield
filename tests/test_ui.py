@@ -297,3 +297,25 @@ def test_user_management(env):
     with pytest.raises(ValueError):
         ui.set_role(Store(db), "bob", "viewer")
     assert a.get("/users").status_code == 403                                            # alice demoted, live
+
+
+def test_audit_page(env):
+    db, client, tokens, app = env
+    a, v = client("alice"), client("vic")
+    assert v.get("/audit").status_code == 403 and v.get("/audit.csv").status_code == 403
+    s = Store(db)
+    for i in range(130):
+        s.audit("scanner", "scan.ui", f"scan {i} <b>x</b> 100%")
+    s.audit("bob", "plan.approve", "PLAN-001")
+    page = a.get("/audit").text
+    assert "login" in page and "&lt;b&gt;" in page and "<b>x</b>" not in page
+    assert page.count("<tr><td class=\"mut\">") == 100 and "Older entries" in page
+    nxt = re.search(r'href="(/audit\?before=[^"]+)"', page).group(1).replace("&amp;", "&")
+    assert "scan 0 " in a.get(nxt).text
+    f = a.get("/audit?actor=bob&action=plan.").text
+    assert "PLAN-001" in f and "scan.ui" not in f
+    assert "scan 120 " in a.get("/audit?q=100%25").text and "PLAN-001" not in a.get("/audit?q=100%25").text   # % is literal
+    assert "PLAN-001" not in a.get("/audit?action=pl_n.").text                                               # _ is literal
+    csvr = a.get("/audit.csv?actor=bob")
+    assert csvr.headers["content-disposition"].startswith("attachment") and "PLAN-001" in csvr.text and "scan.ui" not in csvr.text
+    assert s.db.execute("SELECT 1 FROM audit WHERE action='audit.export'").fetchone()

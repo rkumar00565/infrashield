@@ -333,6 +333,38 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, str(e), "err")
         return go("/users")
 
+    # ------------------------------------------------ audit log
+    def audit_rows(s: Store, actor: str, action: str, q: str, before: int | None, limit: int) -> list[dict]:
+        sql, args = "SELECT id, ts, actor, action, detail FROM audit WHERE 1=1", []
+        for col, val in (("actor", actor), ("action", action)):
+            if val:
+                sql += f" AND {col} LIKE ? ESCAPE '\\'"
+                args.append(val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if q:
+            sql += " AND (detail LIKE ? ESCAPE '\\' OR actor LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\')"
+            pat = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            args += [pat] * 3
+        if before:
+            sql += " AND id < ?"
+            args.append(before)
+        return [dict(r) for r in s.db.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, limit))]
+
+    @app.get("/audit")
+    def audit_page(request: Request, user: str = Depends(need_admin), actor: str = "", action: str = "", q: str = "",
+                   before: int | None = None):
+        rows = audit_rows(store(), actor.strip(), action.strip(), q.strip(), before, 101)
+        more = rows[100:]
+        rows = rows[:100]
+        return page(request, "audit.html", rows=rows, actor=actor, action=action, q=q,
+                    next_before=rows[-1]["id"] if more else None)
+
+    @app.get("/audit.csv")
+    def audit_csv(user: str = Depends(need_admin), actor: str = "", action: str = "", q: str = ""):
+        rows = audit_rows(store(), actor.strip(), action.strip(), q.strip(), None, 50_000)
+        body = export._csv(["id", "time", "actor", "action", "detail"], ([r["id"], r["ts"], r["actor"], r["action"], r["detail"]] for r in rows))
+        store().audit(user, "audit.export", f"{len(rows)} rows")
+        return Response(body, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="infrashield-audit.csv"'})
+
     # ------------------------------------------------ setup (keys)
     @app.get("/setup")
     def setup(request: Request, user: str = Depends(viewer)):

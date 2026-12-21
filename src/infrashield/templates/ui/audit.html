@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}<h1>Audit log</h1>
+<form method="get" class="card row"><input name="actor" value="{{ actor }}" placeholder="user" size="10"><input name="action" value="{{ action }}" placeholder="action starts with (e.g. plan.)" size="22">
+<input name="q" value="{{ q }}" placeholder="search text" size="20"><button class="sec">Filter</button>
+<a class="btn sec" href="/audit.csv?actor={{ actor|urlencode }}&action={{ action|urlencode }}&q={{ q|urlencode }}">Download CSV</a></form>
+<table><tr><th>#</th><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Detail</th></tr>
+{% for r in rows %}<tr><td class="mut">{{ r.id }}</td><td>{{ r.ts }}</td><td>{{ r.actor }}</td><td><code>{{ r.action }}</code></td><td class="mut">{{ r.detail }}</td></tr>{% else %}<tr><td colspan="5" class="mut">No entries.</td></tr>{% endfor %}</table>
+{% if next_before %}<p><a class="btn sec" href="/audit?before={{ next_before }}&actor={{ actor|urlencode }}&action={{ action|urlencode }}&q={{ q|urlencode }}">Older entries</a></p>{% endif %}
+<p class="mut">Read-only view of the audit table: logins, host/cluster changes, scans, plans, approvals, applies and rollbacks. The UI cannot edit or delete entries.</p>{% endblock %}

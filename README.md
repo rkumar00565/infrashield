@@ -26,7 +26,7 @@ In the browser: sign in with the token, then
 4. **Scan** from the dashboard (everything, a group, or one host/cluster); results, HTML/PDF/CSV, and "compare with previous scan" are one click.
 5. **Fix vulnerabilities**: preview the automatic fixes, create a plan, a *different* admin approves it, then apply (maintenance window, canary host, type the plan hash to confirm, dry-run option) with automatic rollback. Rollback is also a button. Hosts and clusters can be deleted from their page or the dashboard (type the name to confirm; history is kept; a host in an open fix plan cannot be deleted).
 
-Security: the server binds to 127.0.0.1 only. For team access use an SSH tunnel (`ssh -L 8800:127.0.0.1:8800 operator-box`) or a TLS reverse proxy plus `--allow-host your.name`; it has no TLS of its own. Tokens are stored hashed, sessions are signed HttpOnly/SameSite=Strict cookies with CSRF tokens, there is no JavaScript, and the UI never accepts passwords, private-key text or free-text key paths. Viewers cannot change anything. Admins manage users on the **Users** page (create, reset token, change role, delete); tokens are shown once, role changes and deletions apply to live sessions immediately, and you cannot delete or demote yourself or the last admin. The UI runs everything the CLI does, with the signed-in user recorded in the audit log (this makes four-eyes approval real). Limits: running jobs live in memory (a server restart forgets their progress page, not the results); only the built-in fixes can be applied, manual items are listed as "manual".
+Security: the server binds to 127.0.0.1 only. For team access use an SSH tunnel (`ssh -L 8800:127.0.0.1:8800 operator-box`) or a TLS reverse proxy plus `--allow-host your.name`; it has no TLS of its own. Tokens are stored hashed, sessions are signed HttpOnly/SameSite=Strict cookies with CSRF tokens, there is no JavaScript, and the UI never accepts passwords, private-key text or free-text key paths. Viewers cannot change anything. Admins manage users on the **Users** page (create, reset token, change role, delete); tokens are shown once, role changes and deletions apply to live sessions immediately, and you cannot delete or demote yourself or the last admin. The **Audit** page (admins) shows who did what: filter by user, action prefix or text, page back through history, download CSV. The UI can't edit or delete audit entries. The UI runs everything the CLI does, with the signed-in user recorded in the audit log (this makes four-eyes approval real). Limits: running jobs live in memory (a server restart forgets their progress page, not the results); only the built-in fixes can be applied, manual items are listed as "manual".
 
 ## 1. Install (operator machine)
 
@@ -37,7 +37,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 128 passed
+uv run pytest            # expect: 129 passed
 uv run infrashield --help
 ```
 
@@ -305,5 +305,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              128 tests
+tests/              129 tests
 ```
