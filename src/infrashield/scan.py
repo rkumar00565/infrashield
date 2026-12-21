@@ -42,8 +42,8 @@ async def scan_all(assets: list[Asset], rules, concurrency: int = 10, tools: tup
     return await asyncio.gather(*(one(a) for a in assets))
 
 
-def persist(store: Store, profile: str, results: list[HostResult]) -> int:
-    scan_id = store.start_scan(profile)
+def persist(store: Store, profile: str, results: list[HostResult], tools: tuple[str, ...] = ()) -> int:
+    scan_id = store.start_scan(profile, tools)
     for r in results:
         store.add_scan_host(scan_id, r.asset_id, r.reachable, r.detail)
         for f in r.findings or []:

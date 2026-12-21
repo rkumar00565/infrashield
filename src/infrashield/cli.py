@@ -8,7 +8,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import adapters, connectivity, onboarding, engine, inventory, report as reporting, scan as scanner
+from . import adapters, compare as comparing, connectivity, onboarding, engine, inventory, report as reporting, scan as scanner
 from .store import Store
 
 app = typer.Typer(help="InfraShield: agentless security assessment and hardening.", no_args_is_help=True)
@@ -113,7 +113,7 @@ def scan(group: str | None = typer.Option(None), profile: str = typer.Option("pr
         raise typer.Exit(2)
     rules = engine.load_rules()
     results = asyncio.run(scanner.scan_all(assets, rules, tools=tool_list))
-    scan_id = scanner.persist(store, profile, results)
+    scan_id = scanner.persist(store, profile, results, tool_list)
     fails = errors = 0
     t = Table("Asset", "Reachable", "Fail", "Error", "Not tested", "Pass")
     for r in results:
@@ -188,6 +188,48 @@ def onboard_k8s(out: Path = typer.Option(Path("infrashield-rbac.yaml"), "--out")
     """Write read-only Kubernetes RBAC (no Secrets access)."""
     out.write_text(onboarding.K8S_RBAC, encoding="utf-8")
     console.print(f"[green]Wrote {out}[/green]")
+
+
+@app.command()
+def scans(db: Path = DB_OPTION):
+    """List past scans."""
+    t = Table("Scan", "Started", "Profile", "Tools")
+    for s in Store(db).list_scans():
+        t.add_row(str(s["id"]), s["started_at"], s["profile"], s.get("tools") or "-")
+    console.print(t)
+
+
+@app.command()
+def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.Option(..., "--to"),
+            json_out: Path | None = typer.Option(None, "--json", help="Also write machine-readable JSON."),
+            db: Path = DB_OPTION):
+    """Compare two scans. Exit 0 nothing new, 1 new failures, 2 comparison incomplete."""
+    import json
+    try:
+        c = comparing.compare(Store(db), from_scan, to_scan)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    n = c.counts()
+    console.print(f"Scan {from_scan} -> {to_scan}: [red]{n['new']} new[/red], [green]{n['resolved']} resolved[/green], "
+                  f"{n['persistent']} persistent, [yellow]{n['unknown']} unknown[/yellow], "
+                  f"{n['coverage_lost']} lost coverage, {n['hosts_not_compared']} host(s) not compared")
+    for title, items in (("New failures", c.new), ("Resolved (verified)", c.resolved),
+                         ("Unknown (not proven fixed)", c.unknown), ("Coverage lost", c.coverage_lost)):
+        if not items:
+            continue
+        t = Table("Asset", "Rule", "Severity", "Title", "Note", title=title)
+        for i in items[:200]:
+            f = i.finding
+            t.add_row(f.asset_id, f.rule_id, f.severity.value, f.title, i.note)
+        console.print(t)
+        if len(items) > 200:
+            console.print(f"... {len(items) - 200} more (use --json)")
+    for asset, reason in c.not_compared:
+        console.print(f"[yellow]Not compared[/yellow] {asset}: {reason}")
+    if json_out:
+        json_out.write_text(json.dumps(c.to_dict(), indent=2), encoding="utf-8")
+    raise typer.Exit(1 if n["new"] else (2 if (n["unknown"] or n["coverage_lost"] or n["hosts_not_compared"]) else 0))
 
 
 @app.command()

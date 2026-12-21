@@ -2,7 +2,7 @@
 
 Internal, agentless security assessment tool for Linux servers. It connects over SSH with a key (never a password), collects read-only facts, evaluates 101 rules, optionally runs Lynis and Trivy if they are already installed on the host, and writes a standalone HTML report.
 
-> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 36 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes and NGINX/HAProxy assessment, and the web UI are **not built yet**.
+> **Status: early build, not yet tested against a real server.** Parsers, rules and the SSH layer are covered by 43 automated tests (using recorded data and an in-process SSH server). The first run on a real Linux VM may need fixes. Hardening/remediation, Kubernetes and NGINX/HAProxy assessment, and the web UI are **not built yet**.
 
 ## Where things run
 
@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 36 passed
+uv run pytest            # expect: 43 passed
 uv run infrashield --help
 ```
 
@@ -153,6 +153,14 @@ uv run infrashield report --scan 1 --out report.html
 ```
 One self-contained HTML file (works offline, dark-mode aware): executive summary, coverage, severity bars, priority findings, unreachable hosts, per-host details with redacted evidence, and scope/limitations. All scanner data is HTML-escaped. Not yet available: PDF, CSV, SARIF, scan-to-scan comparison.
 
+## 9. Compare two scans
+
+```bash
+uv run infrashield scans                                  # list scan ids
+uv run infrashield compare --from 1 --to 2 [--json diff.json]
+```
+Shows what is **new**, **resolved**, **persistent**, **unknown** and where **coverage was lost**. A finding is only "resolved" with proof: a PASS in the second scan, or (for Lynis/Trivy findings) the same tool demonstrably ran and no longer reports it. Errors, untested rules, missing tools and unreachable hosts are reported as *unknown*, never as fixed. Only hosts reachable in both scans are compared; the rest are listed as "not compared". Exit codes: `0` nothing new, `1` new failures, `2` comparison incomplete (unknown or lost coverage, nothing new). Findings are matched on asset + rule + component, so a package upgrade that changes a CVE's package version shows as unknown for the old entry. Scans made before this feature don't record which tools ran, so adapter findings from them compare as unknown.
+
 ## Typical first run, end to end
 
 ```bash
@@ -186,7 +194,7 @@ Known noise: IP forwarding and kubelet/etcd port rules fire on legitimate Kubern
 
 ## Not built yet
 
-Hardening/remediation engine, Kubernetes and NGINX/HAProxy assessment, web dashboard, XLSX import, PDF/CSV/SARIF export, scan comparison, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
+Hardening/remediation engine, Kubernetes and NGINX/HAProxy assessment, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
 
 ## Project layout
 
@@ -198,5 +206,6 @@ src/infrashield/
   adapters.py       Lynis, Trivy        scan.py        scan runner
   report.py + templates/   HTML report  onboarding.py  client script + k8s RBAC
   store.py          SQLite              redact.py      secret redaction
-tests/              36 tests
+  compare.py        scan comparison
+tests/              43 tests
 ```

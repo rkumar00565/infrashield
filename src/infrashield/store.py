@@ -55,6 +55,10 @@ class Store:
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = [r["name"] for r in self.db.execute("PRAGMA table_info(scans)")]
+        if "tools" not in cols:  # migrate databases created before scan comparison
+            with self.db:
+                self.db.execute("ALTER TABLE scans ADD COLUMN tools TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         self.db.close()
@@ -78,11 +82,11 @@ class Store:
         return [a for a in assets if group is None or group in a.groups]
 
     # findings
-    def start_scan(self, profile: str) -> int:
+    def start_scan(self, profile: str, tools: tuple[str, ...] = ()) -> int:
         with self.db:
             cur = self.db.execute(
-                "INSERT INTO scans(profile, started_at) VALUES(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-                (profile,),
+                "INSERT INTO scans(profile, started_at, tools) VALUES(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?)",
+                (profile, ",".join(tools)),
             )
         return int(cur.lastrowid)
 
@@ -94,6 +98,9 @@ class Store:
     def scan_hosts(self, scan_id: int) -> list[dict]:
         rows = self.db.execute("SELECT * FROM scan_hosts WHERE scan_id=? ORDER BY asset_id", (scan_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    def list_scans(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM scans ORDER BY id DESC").fetchall()]
 
     def get_scan(self, scan_id: int) -> dict | None:
         row = self.db.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
