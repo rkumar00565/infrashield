@@ -260,3 +260,40 @@ def test_delete_host_and_cluster(env):
     Store(db).upsert_cluster(Cluster(id="ext", kubeconfig=str(outside)))
     post(a, "/clusters/ext/delete", confirm="ext")
     assert outside.exists()
+
+
+def test_user_management(env):
+    db, client, tokens, app = env
+    a, v = client("alice"), client("vic")
+    assert v.get("/users").status_code == 403 and "/users" not in v.get("/").text
+    assert 'href="/users"' in a.get("/").text
+    r = post(a, "/users/new", name="dave", role="viewer")
+    assert r.status_code == 200 and "no-store" in r.headers["cache-control"]
+    tok = re.search(r"<pre>([^<]+)</pre>", r.text).group(1)
+    d = TestClient(app, base_url="http://localhost", follow_redirects=False)
+    assert d.post("/login", data={"token": tok}).status_code == 303
+    assert tok not in open(db, "rb").read().decode("latin1")
+    assert post(a, "/users/new", name="dave").headers["location"] == "/users"           # duplicate
+    assert post(a, "/users/new", name="bad name").headers["location"] == "/users"
+    # promote: takes effect on the live session at once
+    assert d.post("/setup/keys", data={"csrf": csrf(d)}).status_code == 403
+    post(a, "/users/dave/role", role="admin")
+    assert d.post("/setup/keys", data={"csrf": csrf(d)}).status_code == 303
+    # reset invalidates old token
+    tok2 = re.search(r"<pre>([^<]+)</pre>", post(a, "/users/dave/reset").text).group(1)
+    assert tok2 != tok
+    assert TestClient(app, base_url="http://localhost").post("/login", data={"token": tok}, follow_redirects=False).status_code == 401
+    # delete ends their session immediately
+    post(a, "/users/dave/delete")
+    assert d.get("/").headers["location"] == "/login"
+    # self-protection and last-admin protection
+    post(a, "/users/alice/delete")
+    post(a, "/users/alice/role", role="viewer")
+    assert {u["name"]: u["role"] for u in ui.list_users(Store(db))}["alice"] == "admin"
+    b = client("bob")
+    post(b, "/users/alice/role", role="viewer")                                          # bob is not last admin: ok
+    with pytest.raises(ValueError):
+        ui.remove_user(Store(db), "bob")                                                 # last admin now
+    with pytest.raises(ValueError):
+        ui.set_role(Store(db), "bob", "viewer")
+    assert a.get("/users").status_code == 403                                            # alice demoted, live

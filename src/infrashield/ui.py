@@ -46,7 +46,7 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def add_user(store: Store, name: str, role: str = "admin") -> str:
+def add_user(store: Store, name: str, role: str = "admin", actor: str = "cli") -> str:
     """Create or reset a user; returns the token (shown once, only its hash is stored)."""
     if role not in ("admin", "viewer"):
         raise ValueError("role must be admin or viewer")
@@ -56,7 +56,7 @@ def add_user(store: Store, name: str, role: str = "admin") -> str:
     store.db.executescript(USERS_SCHEMA)
     with store.db:
         store.db.execute("INSERT OR REPLACE INTO ui_users VALUES(?,?,?)", (name, _hash(token), role))
-    store.audit("cli", "ui.user", f"{name} {role}")
+    store.audit(actor, "ui.user", f"{name} {role}")
     return token
 
 
@@ -65,11 +65,34 @@ def list_users(store: Store) -> list[dict]:
     return [dict(r) for r in store.db.execute("SELECT name, role FROM ui_users ORDER BY name")]
 
 
-def remove_user(store: Store, name: str) -> bool:
+def admin_count(store: Store) -> int:
     store.db.executescript(USERS_SCHEMA)
+    return store.db.execute("SELECT COUNT(*) FROM ui_users WHERE role='admin'").fetchone()[0]
+
+
+def set_role(store: Store, name: str, role: str, actor: str = "cli") -> bool:
+    if role not in ("admin", "viewer"):
+        raise ValueError("role must be admin or viewer")
+    store.db.executescript(USERS_SCHEMA)
+    row = store.db.execute("SELECT role FROM ui_users WHERE name=?", (name,)).fetchone()
+    if not row:
+        return False
+    if row["role"] == "admin" and role != "admin" and admin_count(store) <= 1:
+        raise ValueError("cannot demote the last admin")
+    with store.db:
+        store.db.execute("UPDATE ui_users SET role=? WHERE name=?", (role, name))
+    store.audit(actor, "ui.user.role", f"{name} {role}")
+    return True
+
+
+def remove_user(store: Store, name: str, actor: str = "cli") -> bool:
+    store.db.executescript(USERS_SCHEMA)
+    row = store.db.execute("SELECT role FROM ui_users WHERE name=?", (name,)).fetchone()
+    if row and row["role"] == "admin" and admin_count(store) <= 1:
+        raise ValueError("cannot remove the last admin")
     with store.db:
         n = store.db.execute("DELETE FROM ui_users WHERE name=?", (name,)).rowcount
-    store.audit("cli", "ui.user.remove", name)
+    store.audit(actor, "ui.user.remove", name)
     return bool(n)
 
 
@@ -183,6 +206,11 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         u = request.session.get("user")
         if not u:
             raise NeedLogin()
+        row = store().db.execute("SELECT role FROM ui_users WHERE name=?", (u,)).fetchone()
+        if not row:                       # user was removed: end the session immediately
+            request.session.clear()
+            raise NeedLogin()
+        request.session["role"] = row["role"]   # role changes apply at once
         return u
 
     def admin(request: Request, csrf: str = Form("")) -> str:
@@ -245,6 +273,65 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         groups = sorted({g for r in rows for g in r["groups"]})
         return page(request, "dashboard.html", rows=rows, latest=latest, groups=groups, plans=_plans(s)[:5],
                     keys_ready=(keydir / "id_ed25519.pub").exists(), jobs=list(jobs.items.values())[-3:])
+
+    # ------------------------------------------------ users
+    def need_admin(request: Request, user: str = Depends(viewer)) -> str:
+        if request.session.get("role") != "admin":
+            raise HTTPException(403, "admins only")
+        return user
+
+    @app.get("/users")
+    def users_page(request: Request, user: str = Depends(need_admin)):
+        return page(request, "users.html", users=list_users(store()), me=user)
+
+    def token_page(request: Request, name: str, token: str, verb: str):
+        return page(request, "user_token.html", uname=name, token=token, verb=verb)
+
+    @app.post("/users/new")
+    def users_create(request: Request, user: str = Depends(admin), name: str = Form(""), role: str = Form("viewer")):
+        s = store()
+        name = name.strip()
+        if any(u["name"] == name for u in list_users(s)):
+            flash(request, f"User '{name}' already exists. Use 'Reset token' instead.", "err")
+            return go("/users")
+        try:
+            token = add_user(s, name, role, actor=user)
+        except ValueError as e:
+            flash(request, str(e), "err")
+            return go("/users")
+        return token_page(request, name, token, "created")
+
+    @app.post("/users/{name}/reset")
+    def users_reset(request: Request, name: str, user: str = Depends(admin)):
+        s = store()
+        row = next((u for u in list_users(s) if u["name"] == name), None)
+        if not row:
+            raise HTTPException(404, "unknown user")
+        return token_page(request, name, add_user(s, name, row["role"], actor=user), "reset")
+
+    @app.post("/users/{name}/role")
+    def users_role(request: Request, name: str, user: str = Depends(admin), role: str = Form("")):
+        if name == user:
+            flash(request, "You cannot change your own role.", "err")
+            return go("/users")
+        try:
+            if not set_role(store(), name, role, actor=user):
+                raise HTTPException(404, "unknown user")
+            flash(request, f"{name} is now {role}.")
+        except ValueError as e:
+            flash(request, str(e), "err")
+        return go("/users")
+
+    @app.post("/users/{name}/delete")
+    def users_delete(request: Request, name: str, user: str = Depends(admin)):
+        if name == user:
+            flash(request, "You cannot delete yourself.", "err")
+            return go("/users")
+        try:
+            flash(request, f"User {name} removed; their sessions end immediately." if remove_user(store(), name, actor=user) else "No such user.")
+        except ValueError as e:
+            flash(request, str(e), "err")
+        return go("/users")
 
     # ------------------------------------------------ setup (keys)
     @app.get("/setup")

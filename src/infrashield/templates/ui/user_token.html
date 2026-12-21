@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block body %}<h1>Token for {{ uname }}</h1>
+<div class="flash ok">User {{ uname }} {{ verb }}. Copy this token now and give it only to {{ uname }}. It cannot be shown again (an old token stops working immediately).</div>
+<pre>{{ token }}</pre><p><a class="btn" href="/users">Back to users</a></p>{% endblock %}
