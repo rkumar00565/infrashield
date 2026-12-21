@@ -658,7 +658,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         sc = s.get_scan(sid)
         if not sc:
             raise HTTPException(404, "unknown scan")
-        fl = [f for f in s.findings(sid) if status == "ALL" or f.status.value == status]
+        fl = [f for f in s.findings(sid) if f.status != Status.NOT_APPLICABLE and (status == "ALL" or f.status.value == status)]
         fl.sort(key=lambda f: (f.status != Status.FAIL, SEV.index(f.severity.value), f.asset_id, f.rule_id))
         fixable = set(hardening.load_fixes())
         prev = [x["id"] for x in s.list_scans() if x["id"] < sid][:1]

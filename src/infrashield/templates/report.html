@@ -50,9 +50,9 @@ details>div{padding:0 14px 12px}pre{white-space:pre-wrap;word-break:break-word;m
 
 <h2>Findings by host</h2>
 {% for a in assets %}<details {% if a.worst in ('critical','high') %}open{% endif %}><summary>{{ a.asset_id }}
- <span class="mut">— {% if a.reachable %}{{ a.counts.get('FAIL',0) }} failed, {{ a.counts.get('PASS',0) }} passed, {{ a.counts.get('ERROR',0) + a.counts.get('NOT_TESTED',0) }} unknown, {{ a.counts.get('NOT_APPLICABLE',0) }} not applicable{% else %}unreachable{% endif %}</span></summary><div>
+ <span class="mut">— {% if a.reachable %}{{ a.counts.get('FAIL',0) }} failed, {{ a.counts.get('PASS',0) }} passed, {{ a.counts.get('ERROR',0) + a.counts.get('NOT_TESTED',0) }} unknown{% else %}unreachable{% endif %}</span></summary><div>
 {% if a.reachable %}<table><tr><th>Status</th><th>Severity</th><th>Rule</th><th>Title</th><th>Actual</th></tr>
-{% for f in a.findings if f.status.value != 'NOT_APPLICABLE' %}<tr><td class="st-{{ f.status.value }}">{{ f.status.value }}</td><td>{{ f.severity.value }}</td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td>{{ f.actual }}</td></tr>
+{% for f in a.findings %}<tr><td class="st-{{ f.status.value }}">{{ f.status.value }}</td><td>{{ f.severity.value }}</td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td>{{ f.actual }}</td></tr>
 {% if f.status.value == 'FAIL' and f.evidence %}<tr><td colspan="5"><pre>{{ f.evidence }}</pre><span class="mut">rule v{{ f.rule_version }} · {{ f.component }} · {{ f.observed_at.strftime('%Y-%m-%d %H:%M UTC') }}</span></td></tr>{% endif %}{% endfor %}</table>
 {% else %}<p>{{ a.detail }}</p>{% endif %}</div></details>{% endfor %}
 

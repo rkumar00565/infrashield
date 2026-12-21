@@ -17,11 +17,11 @@ def build_context(store: Store, scan_id: int) -> dict:
     scan = store.get_scan(scan_id)
     if not scan:
         raise ValueError(f"unknown scan {scan_id}")
-    findings = store.findings(scan_id)
+    findings = [f for f in store.findings(scan_id) if f.status != Status.NOT_APPLICABLE]   # reports show applicable checks only
     hosts = store.scan_hosts(scan_id)
     status_counts = Counter(f.status.value for f in findings)
     assessed = status_counts["PASS"] + status_counts["FAIL"]
-    total = len(findings) - status_counts["NOT_APPLICABLE"]
+    total = len(findings)
     sev_counts = Counter(f.severity.value for f in findings if f.status == Status.FAIL)
     by_asset: dict[str, list[Finding]] = {}
     for f in findings:

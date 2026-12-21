@@ -47,3 +47,31 @@ def test_pdf_and_cli(tmp_path):
         assert res.exit_code == 0 and o.stat().st_size > 50
     assert r.invoke(app, ["export", "--scan", "99", "--format", "csv", "--out", str(tmp_path / "x"), "--db", str(db)]).exit_code == 2
     assert r.invoke(app, ["export", "--scan", str(sid), "--format", "xls", "--out", str(tmp_path / "x"), "--db", str(db)]).exit_code == 2
+
+
+def test_not_applicable_checks_never_appear_in_reports_or_exports(tmp_path):
+    from infrashield import report
+    s = Store(":memory:")
+    fs = [F("APP1", Status.PASS), F("NA1", Status.NOT_APPLICABLE, "nginx rule on a host without nginx"), F("BAD1", Status.FAIL)]
+    sid = make(s, fs)
+    assert "NA1" not in export.findings_csv(s, sid) and "APP1" in export.findings_csv(s, sid)
+    html = report.render(s, sid)
+    assert "NA1" not in html and "nginx rule on a host" not in html and "not applicable" not in html.lower().replace("not applicable. ", "")
+    ctx = report.build_context(s, sid)
+    assert ctx["total"] == 2 and ctx["coverage"] == 100 and "NOT_APPLICABLE" not in ctx["status_counts"]
+    assert export.scan_pdf(s, sid)[:5] == b"%PDF-"
+
+
+def test_ui_scan_page_hides_not_applicable(tmp_path):
+    from fastapi.testclient import TestClient
+    import re
+    from infrashield import ui
+    db = tmp_path / "s" / "t.db"
+    s = Store(db)
+    tok = ui.add_user(s, "al")
+    sid = make(s, [F("APP1", Status.PASS), F("NA1", Status.NOT_APPLICABLE)])
+    c = TestClient(ui.create_app(db), base_url="http://localhost", follow_redirects=False)
+    c.post("/login", data={"token": tok})
+    t = c.get(f"/scans/{sid}?status=ALL").text
+    assert "APP1" in t and "NA1" not in t and "— 1 shown" in t
+    assert "NA1" not in c.get(f"/scans/{sid}?status=NOT_APPLICABLE").text

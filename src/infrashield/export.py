@@ -37,10 +37,15 @@ def _sorted(findings):
     return sorted(findings, key=lambda f: (f.status != Status.FAIL, SEV_ORDER.index(f.severity.value), f.asset_id, f.rule_id))
 
 
+def _applicable(findings):
+    """Exports list only checks that apply to the host; not-applicable ones are omitted."""
+    return [f for f in findings if f.status != Status.NOT_APPLICABLE]
+
+
 def findings_csv(store: Store, scan_id: int) -> str:
     if not store.get_scan(scan_id):
         raise ValueError(f"unknown scan {scan_id}")
-    return _csv(FINDING_COLS, (_frow(f) for f in _sorted(store.findings(scan_id))))
+    return _csv(FINDING_COLS, (_frow(f) for f in _sorted(_applicable(store.findings(scan_id)))))
 
 
 def comparison_csv(c: Comparison) -> str:
@@ -59,7 +64,7 @@ def scan_pdf(store: Store, scan_id: int) -> bytes:
     scan = store.get_scan(scan_id)
     if not scan:
         raise ValueError(f"unknown scan {scan_id}")
-    findings = store.findings(scan_id)
+    findings = _applicable(store.findings(scan_id))
     hosts = store.scan_hosts(scan_id)
     st = getSampleStyleSheet()
     cell = st["BodyText"].clone("cell", fontSize=8, leading=10)
