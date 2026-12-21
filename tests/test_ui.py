@@ -380,3 +380,14 @@ def test_viewer_does_not_see_admin_controls(env):
         t = v.get(path).text
         assert "Add host" not in t and "Fix vulnerabilities" not in t and "Add Kubernetes" not in t and "No SSH keys" not in t
     assert "Fix vulnerabilities" in a.get(f"/scans/{sid}").text and "Add host" in a.get("/").text
+
+
+def test_scan_page_all_view_shows_result_column_failures_first(env):
+    db, client, tokens, app = env
+    s = Store(db)
+    s.upsert_asset(Asset(id="h", host="10.0.0.1"))
+    fs = [Finding(asset_id="h", rule_id="P1", status=Status.PASS, severity=Severity.CRITICAL, title="passes"),
+          Finding(asset_id="h", rule_id="F1", status=Status.FAIL, severity=Severity.LOW, title="fails")]
+    sid = scan.persist(s, "p", [scan.HostResult("h", True, "", fs)], ())
+    t = client("alice").get(f"/scans/{sid}?status=ALL").text
+    assert "<th>Result</th>" in t and t.index("fails") < t.index("passes") and ">pass<" in t and ">fail<" in t
