@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS k8s_requests (
   approved_at TEXT,
   note TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS enroll_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  environment TEXT NOT NULL DEFAULT 'unknown',
+  groups TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  used_for TEXT
+);
 CREATE TABLE IF NOT EXISTS clusters (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
@@ -169,6 +181,27 @@ class Store:
                                 (status, approver, note, rid))
             else:
                 self.db.execute("UPDATE k8s_requests SET status=?, note=? WHERE id=?", (status, note, rid))
+
+    def add_enroll_token(self, hash_: str, label: str, env: str, groups: str, actor: str, ttl_minutes: int) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO enroll_tokens(hash, label, environment, groups, created_by, expires_at) "
+                            "VALUES(?,?,?,?,?, strftime('%Y-%m-%dT%H:%M:%SZ','now', ?))",
+                            (hash_, label, env, groups, actor, f"+{int(ttl_minutes)} minutes"))
+
+    def find_enroll_token(self, hash_: str) -> dict | None:
+        """A token that is unused and unexpired, else None."""
+        r = self.db.execute("SELECT * FROM enroll_tokens WHERE hash=? AND used_at IS NULL AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ','now')",
+                            (hash_,)).fetchone()
+        return dict(r) if r else None
+
+    def consume_enroll_token(self, hash_: str, used_for: str) -> bool:
+        """Atomic: exactly one caller can win."""
+        with self.db:
+            return self.db.execute("UPDATE enroll_tokens SET used_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'), used_for=? WHERE hash=? AND used_at IS NULL "
+                                   "AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ','now')", (used_for, hash_)).rowcount == 1
+
+    def list_enroll_tokens(self, limit: int = 10) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT id, label, environment, created_by, created_at, expires_at, used_at, used_for FROM enroll_tokens ORDER BY id DESC LIMIT ?", (limit,))]
 
     def delete_cluster(self, cluster_id: str) -> bool:
         with self.db:

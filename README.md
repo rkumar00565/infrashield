@@ -322,3 +322,23 @@ fixes are never applied). Before each change the cluster is re-read, validated w
 (API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
 undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
 stays read-only. Four-eyes applies: an admin *requests* the fixes, a **different admin approves** (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
+
+## 10c. One-command setup (enrollment)
+
+In the web UI open **One-command setup** (`/enroll`), enter the address by which the target can reach InfraShield (https; plain
+http only for localhost) and generate a script. Run it as root on the server:
+
+```bash
+sh infrashield-setup.sh detect    # shows what it found, changes nothing
+sudo sh infrashield-setup.sh      # shows the plan, asks, then does it (-y to skip the question)
+```
+
+It detects a Linux host and, if present, a k3s / RKE2 / kubeadm control plane. It installs the read-only SSH access (same as the
+onboarding script), creates the read-only Kubernetes service account with a time-limited token (30 days; set
+`INFRASHIELD_K8S_TOKEN_HOURS`), and registers the host and cluster through `POST /api/enroll`.
+
+Security: the token is one-time, expires (default 60 min), is stored only as a hash and is shown once. The server connects back to
+the address and only pins a host key that the host itself reported; a mismatch refuses the enrollment and keeps the token. If the
+server cannot reach the host, the reported key is pinned and flagged unverified. Bad tokens are throttled and audited. The script
+sends no passwords and creates no remediation (write) access. Behind a reverse proxy start the UI with `--allow-host your.domain`.
+Set `INFRASHIELD_ADDRESS` when the auto-detected address is not the one InfraShield should use, `INFRASHIELD_CACERT` for a private CA.

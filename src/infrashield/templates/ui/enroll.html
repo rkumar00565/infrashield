@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% block title %} · One-command setup{% endblock %}{% block body %}
+<h1>One-command setup</h1>
+<div class="tip">Run one script on a server and it connects itself. It detects whether the machine is a plain <b>Linux host</b> or also a <b>Kubernetes control-plane node</b> (k3s, RKE2, kubeadm), sets up read-only access for each, and registers with this InfraShield. No passwords are used anywhere.</div>
+
+{% if script %}
+<div class="card"><h2>Your setup script <span class="pill s-medium">shown once</span></h2>
+<p>It contains a <b>one-time token</b> valid for {{ minutes }} minutes. Copy it now: it cannot be shown again.</p>
+<div class="steps">
+<div class="step"><div>On the server, save the text below as <code>infrashield-setup.sh</code>. Read it first: it is plain shell.</div></div><br>
+<div class="step"><div>Check what it detects, changing nothing: <pre style="margin:6px 0"><code>sh infrashield-setup.sh detect</code></pre></div></div><br>
+<div class="step"><div>Run it as root. It shows the plan and asks before it changes anything: <pre style="margin:6px 0"><code>sudo sh infrashield-setup.sh</code></pre></div></div><br>
+<div class="step"><div>The host (and cluster, if found) appear under <a href="/hosts">Manage hosts</a> and <a href="/clusters">Manage Kubernetes</a>. Press <i>Scan</i>.</div></div></div>
+<label for="s">Script</label><textarea id="s" readonly rows="14">{{ script }}</textarea>
+{% if not server_url.startswith('https://') %}<div class="flash err" style="margin-top:12px">This address is not https. The script refuses plain http except for localhost. Put InfraShield behind HTTPS and start it with <code>--allow-host your.domain</code>, then generate again with that address.</div>{% endif %}</div>
+<p><a class="btn sec" href="/enroll">Back</a></p>
+{% else %}
+{% if not keys_ready %}<div class="flash err">No SSH keys yet. <a href="/setup">Create them first.</a></div>{% endif %}
+<div class="card"><h2>1. Create a setup command</h2>
+<form method="post" action="/enroll/new"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row">
+<div style="flex:2;min-width:240px"><label for="u">InfraShield address, as the server will reach it</label><input id="u" name="server_url" value="{{ server_url }}" required style="width:100%"><div class="hint">Must be https (or localhost for a local test) and reachable from the server you are setting up.</div></div>
+<div><label for="l">Label (optional)</label><input id="l" name="label" placeholder="web-01 setup"></div></div>
+<div class="row"><div><label for="e">Environment</label><input id="e" name="environment" value="production" size="14"></div>
+<div><label for="g">Groups</label><input id="g" name="groups" placeholder="web, eu" size="18"></div>
+<div><label for="m">Valid for (minutes)</label><input id="m" name="minutes" type="number" value="60" min="5" max="1440" style="width:90px"></div></div>
+<p><button {% if not keys_ready %}disabled{% endif %}>Generate setup script</button></p></form></div>
+
+<div class="card"><h2>What the script does</h2>
+<dl class="gl"><dt>Host</dt><dd>Creates a password-less read-only <code>infrashield</code> account with a short list of fixed read-only helpers (the same as the onboarding script). Never changes SSH settings or opens ports.</dd>
+<dt>Kubernetes</dt><dd>If it finds a control plane, creates a read-only service account and a time-limited token (30 days by default). It cannot read Secrets or change anything.</dd>
+<dt>Register</dt><dd>Sends the address, SSH port, public host keys and kubeconfig over HTTPS with the one-time token. InfraShield connects back to double-check the host key before trusting it.</dd></dl></div>
+
+{% if tokens %}<div class="card"><h2>Recent setup commands</h2><table><thead><tr><th>Label</th><th>Created</th><th>By</th><th>Status</th></tr></thead><tbody>
+{% for t in tokens %}<tr><td>{{ t.label or '—' }}</td><td class="small">{{ t.created_at[:16]|replace('T',' ') }}</td><td>{{ t.created_by }}</td><td>{% if t.used_at %}<span class="pill good">used by {{ t.used_for }}</span>{% else %}<span class="pill">unused · expires {{ t.expires_at[:16]|replace('T',' ') }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endif %}
+{% endblock %}

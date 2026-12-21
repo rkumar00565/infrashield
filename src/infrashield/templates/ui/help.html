@@ -5,6 +5,7 @@
 
 <div class="card" id="start"><h2>Quick start (about 5 minutes)</h2>
 <div class="steps">
+<div class="tip">Fastest way: open <a href="/enroll">One-command setup</a>, generate a script, run it on the server. It detects a Linux host and a Kubernetes control plane and connects itself. The steps below are the manual way.</div>
 <div class="step"><div><b>Create SSH keys.</b> <a href="/setup">SSH keys</a> generates the key pair InfraShield uses. Copy the public key; the page also gives a one-command script to run on each server.</div></div><br>
 <div class="step"><div><b>Prepare the server.</b> Run the onboarding script on the target as an admin. It creates a read-only <code>infrashield</code> account that can only run a short list of fixed, root-owned read-only helpers.</div></div><br>
 <div class="step"><div><b>Add the host.</b> <a href="/hosts/new">Add host</a>, then fetch and verify the host key fingerprint (this stops someone impersonating the server). For Kubernetes use <a href="/clusters/new">Add Kubernetes</a> and upload a read-only kubeconfig.</div></div><br>
@@ -12,6 +13,7 @@
 <div class="step"><div><b>Read results, then fix.</b> Open the scan, start with critical and high, tick findings marked auto-fix and preview a plan.</div></div></div></div>
 
 <div class="card" id="pages"><h2>What each page does</h2><dl class="gl">
+<dt>One-command setup</dt><dd>Generates a script to run on a server. It detects Linux and Kubernetes, creates read-only access and registers itself. Admins only.</dd>
 <dt>Overview</dt><dd>Totals, severity mix and every asset ranked by risk. Starting point for the day.</dd>
 <dt>Scans</dt><dd>History of scans. Open one to filter findings, export CSV/PDF, view the HTML report, or compare with an earlier scan to see what got fixed or regressed.</dd>
 <dt>Fixes</dt><dd>Fix plans: preview, approval, apply, verify and rollback.</dd>

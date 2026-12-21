@@ -6,7 +6,7 @@
 
 {% if not rows %}
 <div class="card empty"><h2>Connect your first server</h2><p class="mut" style="max-width:56ch;margin:0 auto 16px">InfraShield reads configuration over SSH with a key you control. Nothing is installed permanently and no passwords are ever stored.</p>
-{% if role == "admin" %}<a class="btn" href="/hosts/new">Add a host</a> <a class="btn sec" href="/help#start">Read the guide</a>{% else %}<p>Ask an admin to add hosts.</p>{% endif %}</div>
+{% if role == "admin" %}<a class="btn" href="/enroll">One-command setup</a> <a class="btn sec" href="/hosts/new">Add a host manually</a> <a class="btn sec" href="/help#start">Read the guide</a>{% else %}<p>Ask an admin to add hosts.</p>{% endif %}</div>
 {% else %}
 <div class="kpis">
 <div class="kpi"><div class="n">{{ stats.assets }}</div><div class="l">Assets · {{ stats.hosts }} hosts, {{ stats.clusters }} clusters</div></div>

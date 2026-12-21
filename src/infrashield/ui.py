@@ -30,7 +30,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import compare as comparing, connectivity, engine, export, hardening, inventory, k8s, k8sfix, keys, onboarding
+from . import compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
 from . import report as reporting, schedule as schedule_mod
 from .models import Asset, Cluster, Status
 from .store import Store
@@ -658,6 +658,61 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s.audit(user, "cluster.add", c.id)
         flash(request, f"Cluster {c.id} added. Use 'Scan' to test the connection.")
         return go("/")
+
+    # ------------------------------------------------ one-command setup (enrollment)
+    @app.get("/enroll")
+    def enroll_page(request: Request, user: str = Depends(need_admin)):
+        base = str(request.base_url).rstrip("/")
+        return page(request, "enroll.html", server_url=base, keys_ready=(keydir / "id_ed25519.pub").exists(),
+                    tokens=store().list_enroll_tokens(), script=None)
+
+    @app.post("/enroll/new")
+    def enroll_new(request: Request, user: str = Depends(admin), server_url: str = Form(""), label: str = Form(""),
+                   environment: str = Form("unknown"), groups: str = Form(""), minutes: int = Form(60)):
+        pub = _read(keydir / "id_ed25519.pub")
+        if not pub:
+            flash(request, "Create the SSH keys first (SSH keys page).", "err")
+            return go("/setup")
+        try:
+            url = enroll._check_url(server_url)
+            minutes = max(5, min(int(minutes), 24 * 60))
+            token = secrets.token_urlsafe(32)
+            script = enroll.render_setup_script(pub, url, token)
+            s = store()
+            s.add_enroll_token(_hash(token), label.strip()[:60], environment.strip()[:30] or "unknown",
+                               ",".join(g.strip() for g in groups.split(",") if g.strip())[:100], user, minutes)
+            s.audit(user, "enroll.token", f"{label.strip()[:60]} valid {minutes}m")
+        except Exception as e:  # noqa: BLE001
+            flash(request, f"Cannot create the setup script: {_short(e)}", "err")
+            return go("/enroll")
+        return page(request, "enroll.html", server_url=url, keys_ready=True, tokens=store().list_enroll_tokens(), script=script, minutes=minutes)
+
+    @app.post("/api/enroll")
+    async def api_enroll(request: Request):
+        from fastapi.responses import JSONResponse
+        ip = request.client.host if request.client else "?"
+        if throttle.blocked("enroll:" + ip):
+            return JSONResponse({"ok": False, "message": "too many attempts, wait a few minutes"}, status_code=429)
+        auth = request.headers.get("authorization", "")
+        tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        s = store()
+        row = s.find_enroll_token(_hash(tok)) if tok else None
+        if not row:
+            throttle.fail("enroll:" + ip)
+            s.audit("enroll", "enroll.fail", ip)
+            return JSONResponse({"ok": False, "message": "invalid, used or expired enrollment token"}, status_code=401)
+        raw = await request.body()
+        if len(raw) > enroll.MAX_BODY:
+            return JSONResponse({"ok": False, "message": "request too large"}, status_code=413)
+        try:
+            import json as _json
+            result = await enroll.process(s, row, _hash(tok), _json.loads(raw or b"{}"), keydir, kubedir)
+        except enroll.EnrollError as e:
+            s.audit("enroll", "enroll.refused", f"{ip}: {e.message[:120]}")
+            return JSONResponse({"ok": False, "message": e.message}, status_code=e.status)
+        except ValueError:
+            return JSONResponse({"ok": False, "message": "body is not valid JSON"}, status_code=400)
+        return JSONResponse(result)
 
     # ------------------------------------------------ manage hosts / clusters
     @app.get("/hosts")
