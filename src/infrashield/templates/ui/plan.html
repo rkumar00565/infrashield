@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>{{ p.id }} <span class="pill">{{ p.status }}</span></h1>
+<div class="tip">Check the exact changes below. Approve (second admin), then apply inside the maintenance window. Failed checks roll back automatically. <a href="/help#fix">Details</a></div>
 <p class="mut">Created by {{ p.created_by }} · hash <code>{{ p.hash[:12] }}</code>{% if p.approved_by %} · approved by {{ p.approved_by }} at {{ p.approved_at }}{% endif %}</p>
 <table><tr><th>Host</th><th>Rule</th><th>Change</th></tr>{% for i in items %}<tr><td>{{ i.asset_id }}</td><td>{{ i.rule_id }}</td><td><code>{{ i.line }}</code></td></tr>{% endfor %}</table>
 {% if role == 'admin' %}

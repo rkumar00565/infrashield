@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>Add a Kubernetes cluster</h1>
+<div class="tip">Use a <b>read-only</b> kubeconfig. InfraShield never needs to read Secrets or change anything in the cluster. <a href="/help#start">Quick start</a></div>
 <div class="card"><ol><li>Ask the cluster owner to apply the read-only role: <a href="/clusters/rbac.yaml">download manifest</a> (no access to Secrets).</li>
 <li>Get a kubeconfig for that read-only account (token or client certificate). Kubeconfigs that run local commands (exec plugins) or disable TLS verification are rejected.</li>
 <li>Upload it here. It is stored on this server with mode 0600.</li></ol></div>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>Setup</h1>
+<div class="tip">Do this once. Install the <b>public</b> key on servers; the private key never leaves this machine. <a href="/help#start">Quick start</a></div>
 <div class="card"><h2 style="margin-top:0">SSH keys</h2>
 <p>InfraShield connects with an SSH key, never a password. Two keys are used: one <b>read-only</b> key for scanning, and a separate <b>fix</b> key that only works on hosts where the client has enabled remediation.</p>
 <p>Assessment key: {% if have %}<span class="pill good">ready</span>{% else %}<span class="pill s-high">missing</span>{% endif %} &nbsp; Fix key: {% if have_fix %}<span class="pill good">ready</span>{% else %}<span class="pill s-high">missing</span>{% endif %}</p>

@@ -408,3 +408,10 @@ def test_help_page_and_dashboard_overview(env):
     v = client("vic").get("/").text
     assert "Get started" not in v and "Add host" not in v        # viewer: no admin chrome
     assert client("vic").get("/help").status_code == 200
+
+
+def test_inner_pages_have_help_tips(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    for url in ("/scans", "/plans", "/hosts/new", "/clusters/new", "/setup", "/users", "/audit"):
+        assert 'class="tip"' in a.get(url).text, url

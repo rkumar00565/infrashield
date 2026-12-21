@@ -1,2 +1,3 @@
-{% extends "base.html" %}{% block body %}<h1>Fix plans</h1><table><tr><th>Plan</th><th>Status</th><th>Created by</th><th>Approved by</th><th>Created</th></tr>
+{% extends "base.html" %}{% block body %}<h1>Fix plans</h1>
+<div class="tip">A fix plan is a reviewed list of changes. It must be approved by a <b>different admin</b> before it can be applied. <a href="/help#fix">How fixing works</a></div><table><tr><th>Plan</th><th>Status</th><th>Created by</th><th>Approved by</th><th>Created</th></tr>
 {% for p in plans %}<tr><td><a href="/plans/{{ p.id }}">{{ p.id }}</a></td><td>{{ p.status }}</td><td>{{ p.created_by }}</td><td>{{ p.approved_by or '-' }}</td><td>{{ p.created_at }}</td></tr>{% endfor %}</table>{% endblock %}

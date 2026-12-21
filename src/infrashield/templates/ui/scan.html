@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>Scan #{{ sc.id }} <span class="mut">{{ sc.started_at }}</span></h1>
+<div class="tip">Start with <b>critical</b> and <b>high</b>. <i>Auto-fix</i> = yes means InfraShield can change it for you after approval; <i>manual</i> needs a person. Use the filter links to see errors or tests that could not run. <a href="/help#severity">What the labels mean</a></div>
 <div class="row"><a class="btn sec" href="/scans/{{ sc.id }}/report.html">HTML report</a><a class="btn sec" href="/scans/{{ sc.id }}/report.pdf">PDF</a><a class="btn sec" href="/scans/{{ sc.id }}/findings.csv">CSV</a>
 {% if prev %}<a class="btn sec" href="/compare?a={{ prev }}&b={{ sc.id }}">Compare with #{{ prev }}</a>{% endif %}
 {% if role == "admin" %}<a class="btn" href="/scans/{{ sc.id }}/fix">Fix vulnerabilities…</a>{% endif %}</div>

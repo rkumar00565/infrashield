@@ -23,7 +23,7 @@ aside a:hover{background:var(--side-act);color:#fff}aside a.on{background:var(--
 aside .sp{flex:1}aside .me{padding:10px;border-top:1px solid #ffffff18;margin-top:10px;font-size:13px}aside .me b{color:#fff;display:block}
 aside .me form{margin-top:8px}aside .me button{width:100%;background:transparent;border-color:#ffffff30;color:var(--side-fg)}
 .content{flex:1;min-width:0}
-main{max-width:1120px;margin:0 auto;padding:28px 32px 72px;overflow-x:auto}
+main{max-width:1120px;width:100%;margin:0 auto;padding:28px 32px 72px;overflow-x:auto}
 h1{font-size:22px;font-weight:650;letter-spacing:-.2px;margin:0 0 4px}h2{font-size:15px;font-weight:650;margin:0 0 10px}
 .lead{color:var(--mut);margin:0 0 20px;max-width:70ch}
 a{color:var(--accent)}.mut{color:var(--mut)}.small{font-size:12.5px}
@@ -54,7 +54,8 @@ details summary{cursor:pointer}
 .kpi{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:14px 16px;box-shadow:var(--shadow)}
 .kpi .n{font-size:30px;font-weight:650;line-height:1.1;letter-spacing:-.5px}.kpi .l{color:var(--mut);font-size:12.5px;margin-top:2px}
 .kpi .n.warn{color:var(--critical)}
-.grid2{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px}@media(max-width:1000px){.grid2{grid-template-columns:1fr}aside{display:none}.mnav{display:flex!important}}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px}@media(max-width:640px){main{padding:18px 14px 56px}.kpi .n{font-size:24px}h1{font-size:20px}.page-head .grow{flex-basis:100%}.page-head .btn{flex:1;text-align:center}.card{overflow-x:auto}.card{padding:14px}table{font-size:13px}th,td{padding:7px 6px}.bar{width:90px}.row>*{max-width:100%}input,select{min-width:0}}
+@media(max-width:1000px){.grid2{grid-template-columns:minmax(0,1fr)}aside{display:none}.mnav{display:flex!important}}
 .mnav{display:none;gap:14px;flex-wrap:wrap;padding:10px 16px;background:var(--side)}.mnav a{color:var(--side-fg);text-decoration:none}
 .seg{display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;background:var(--line)}.seg i{display:block;min-width:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;font-size:13px}.legend span{display:inline-flex;align-items:center;gap:6px}

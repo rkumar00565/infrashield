@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>Audit log</h1>
+<div class="tip">A permanent record of who signed in, scanned, approved or changed something. Filter by person or action, or download as CSV.</div>
 <form method="get" class="card row"><input name="actor" value="{{ actor }}" placeholder="user" size="10"><input name="action" value="{{ action }}" placeholder="action starts with (e.g. plan.)" size="22">
 <input name="q" value="{{ q }}" placeholder="search text" size="20"><button class="sec">Filter</button>
 <a class="btn sec" href="/audit.csv?actor={{ actor|urlencode }}&action={{ action|urlencode }}&q={{ q|urlencode }}">Download CSV</a></form>

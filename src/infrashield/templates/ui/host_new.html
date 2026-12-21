@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>Add a host</h1>
+<div class="tip">You need: the server address, a login name for the <code>infrashield</code> account, and the SSH keys from <a href="/setup">SSH keys</a>. After adding, follow the 3 steps on the next page. <a href="/help#start">Quick start</a></div>
 {% if not keys_ready %}<div class="flash err">Create the SSH keys first on the <a href="/setup">Setup</a> page.</div>{% endif %}
 <div class="card"><form method="post" action="/hosts/new"><input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row"><div><label>Address (IP or DNS)</label><input name="host" required placeholder="10.0.0.12"></div>

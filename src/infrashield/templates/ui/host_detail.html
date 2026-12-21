@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block body %}<h1>{{ a.id }} <span class="mut">{{ a.host }}:{{ a.port }}</span></h1>
+<div class="tip">Work down the steps: onboard the server, pin its host key (this proves it is really your server), then test the connection. <a href="/help#faq">Connection problems?</a></div>
 <div class="steps">
 <div class="card step"><div><b>Onboard the server</b> <span class="mut">(the server owner runs this once, as root)</span><br>
 {% if keys_ready %}<a class="btn sec" href="/hosts/{{ a.id }}/onboard.sh">Download onboarding script</a>
