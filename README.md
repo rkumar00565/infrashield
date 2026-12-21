@@ -317,8 +317,8 @@ default ServiceAccount token auto-mount, removal of anonymous bindings, `allowPr
 StatefulSets and DaemonSets. Everything else (NetworkPolicy, privileged pods, host namespaces, RBAC wildcards, upgrades ...)
 is advice only.
 
-Apply modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
+Request modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
 fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
 (API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
 undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
-stays read-only. Not covered: four-eyes approval (that exists for host fixes), CLI access.
+stays read-only. Four-eyes applies: an admin *requests* the fixes, a **different admin approves** (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.

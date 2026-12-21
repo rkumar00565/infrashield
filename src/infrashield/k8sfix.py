@@ -517,3 +517,70 @@ def load_facts(cluster) -> dict:
     from . import k8s
     raw = k8s._collect_sync(cluster)
     return {k: (json.loads(f.stdout) if f.ok and k != "k8s_version" else None) for k, f in raw.items()}
+
+
+# ------------------------------------------------------------------ four-eyes requests
+APPROVAL_VALID_HOURS = 24
+
+
+def _hash(body: dict) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def create_request(store, cluster_id: str, mode: str, chosen: list[Proposal], actor: str) -> int:
+    """Pin the exact fixes (key + operation) a person asked for. Nothing is changed yet."""
+    if not chosen:
+        raise ValueError("nothing selected")
+    body = {"cluster": cluster_id, "items": [{"key": p.key, "title": p.title, "verdict": p.verdict, "op": p.op} for p in chosen]}
+    rid = store.add_k8s_request(cluster_id, mode, json.dumps(body, sort_keys=True), _hash(body), actor)
+    store.audit(actor, "k8s.request", f"{cluster_id} #{rid} n={len(chosen)} mode={mode}")
+    return rid
+
+
+def _load(store, rid: int, cluster_id: str) -> dict:
+    r = store.get_k8s_request(rid)
+    if not r or r["cluster_id"] != cluster_id:
+        raise ValueError("unknown request")
+    if _hash(json.loads(r["body"])) != r["hash"]:
+        raise ValueError("stored request does not match its hash; refusing")
+    return r
+
+
+def approve_request(store, cluster_id: str, rid: int, actor: str, allow_self: bool = False) -> None:
+    r = _load(store, rid, cluster_id)
+    if r["status"] != "proposed":
+        raise ValueError(f"request is {r['status']}; cannot approve")
+    if actor == r["created_by"] and not allow_self:
+        raise ValueError("the person who requested these fixes cannot approve them (four-eyes rule)")
+    store.update_k8s_request(rid, "approved", approver=actor)
+    store.audit(actor, "k8s.approve", f"{cluster_id} #{rid} {r['hash'][:12]}")
+
+
+def reject_request(store, cluster_id: str, rid: int, actor: str, note: str = "") -> None:
+    r = _load(store, rid, cluster_id)
+    if r["status"] not in ("proposed", "approved"):
+        raise ValueError(f"request is {r['status']}")
+    store.update_k8s_request(rid, "rejected", note=note[:200])
+    store.audit(actor, "k8s.reject", f"{cluster_id} #{rid}")
+
+
+def approved_items(store, cluster_id: str, rid: int, now=None) -> list[Proposal]:
+    """The pinned proposals of an approved, unexpired request (raises otherwise)."""
+    from datetime import datetime, timedelta, timezone
+    r = _load(store, rid, cluster_id)
+    if r["status"] != "approved":
+        raise ValueError(f"request is {r['status']}; it must be approved first")
+    now = now or datetime.now(timezone.utc)
+    when = datetime.fromisoformat(r["approved_at"].replace("Z", "+00:00"))
+    if now - when > timedelta(hours=APPROVAL_VALID_HOURS):
+        store.update_k8s_request(rid, "expired")
+        raise ValueError("approval is older than 24 hours; request and approve again")
+    return [Proposal(i["key"], i["key"].split(":")[0], i["title"], i["key"].split(":")[1], *_ns_name(i["key"]), i["verdict"], op=i["op"])
+            for i in json.loads(r["body"])["items"]]
+
+
+def _ns_name(key: str) -> tuple[str, str]:
+    rest = key.split(":", 2)[2]
+    ns, _, name = rest.rpartition("/")
+    return (ns, name)

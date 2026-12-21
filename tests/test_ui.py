@@ -431,20 +431,26 @@ def test_k8s_fix_flow_modes_and_safety(env):
     app.state.k8s_ops = lambda c: ops
     page = a.get("/clusters/k1/fix").text
     assert "Safe to apply" in page and "blocked" in page and "needs your OK" in page and "write</b> credential" in page
-    assert post(a, "/clusters/k1/fix", mode="auto_safe").headers["location"] == "/clusters/k1/fix"   # no write credential yet
-    assert ops.log == []
     up = a.post("/clusters/k1/fixkey", data={"csrf": csrf(a)}, files={"kubeconfig": ("k.yaml", KUBE)})
     assert up.status_code == 303 and (db.parent / "kubeconfigs" / "k1.fix.yaml").stat().st_mode & 0o077 == 0
     r = post(a, "/clusters/k1/fix", mode="auto_all")                                                  # needs the tick
-    assert r.status_code == 303 and ops.log == []
+    assert r.status_code == 303 and r.headers["location"] == "/clusters/k1/fix" and s.k8s_requests("k1") == []
     r = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty", "CLU-014:Pod:clean/bare"])
+    assert r.status_code == 303 and ops.log == []                                                     # a request only: nothing changed
+    rq = r.headers["location"]
+    assert "CLU-014:Pod" not in a.get(rq).text                                                         # blocked pick ignored
+    assert "Waiting for another admin" in a.get(rq).text
+    assert post(a, rq + "/approve").status_code == 303 and s.get_k8s_request(1)["status"] == "proposed"   # self-approval refused
+    assert post(a, rq + "/apply").status_code == 303 and ops.log == []                                  # not approved yet
+    b = client("bob")
+    assert post(b, rq + "/approve").status_code == 303 and s.get_k8s_request(1)["approved_by"] == "bob"
+    r = post(a, rq + "/apply")
     assert r.status_code == 200 and "applied" in r.text and ops.log.count(("patch", "Namespace", "empty")) == 1
-    assert all(x[1] != "Pod" for x in ops.log)                                                        # blocked pick ignored
-    r = post(a, "/clusters/k1/fix", mode="auto_safe")
-    assert r.status_code == 200
+    assert post(a, rq + "/apply").status_code == 303 and ops.log.count(("patch", "Namespace", "empty")) == 1   # cannot be replayed
     v = client("vic")
     assert v.get("/clusters/k1/fix").status_code == 200 and "Apply this fix" not in v.get("/clusters/k1/fix").text
     assert v.post("/clusters/k1/fix", data={"csrf": csrf(v), "mode": "auto_safe"}).status_code == 403
+    assert v.post(rq + "/approve", data={"csrf": csrf(v)}).status_code == 403
     assert "k8s.fix" in [r["action"] for r in s.db.execute("SELECT action FROM audit").fetchall()]
     undo = s.k8s_changes("k1")[0]
     assert post(a, f"/clusters/k1/undo/{undo['id']}").status_code == 303

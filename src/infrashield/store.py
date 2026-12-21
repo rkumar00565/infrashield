@@ -22,6 +22,19 @@ CREATE TABLE IF NOT EXISTS k8s_changes (
   status TEXT NOT NULL,
   ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
+CREATE TABLE IF NOT EXISTS k8s_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cluster_id TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  body TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+  approved_by TEXT,
+  approved_at TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS clusters (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
@@ -136,6 +149,26 @@ class Store:
     def get_k8s_change(self, change_id: int) -> dict | None:
         r = self.db.execute("SELECT * FROM k8s_changes WHERE id=?", (change_id,)).fetchone()
         return dict(r) if r else None
+
+    def add_k8s_request(self, cluster_id: str, mode: str, body: str, hash_: str, actor: str) -> int:
+        with self.db:
+            return self.db.execute("INSERT INTO k8s_requests(cluster_id, mode, body, hash, created_by) VALUES(?,?,?,?,?)",
+                                   (cluster_id, mode, body, hash_, actor)).lastrowid
+
+    def get_k8s_request(self, rid: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM k8s_requests WHERE id=?", (rid,)).fetchone()
+        return dict(r) if r else None
+
+    def k8s_requests(self, cluster_id: str, limit: int = 10) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM k8s_requests WHERE cluster_id=? ORDER BY id DESC LIMIT ?", (cluster_id, limit))]
+
+    def update_k8s_request(self, rid: int, status: str, approver: str | None = None, note: str = "") -> None:
+        with self.db:
+            if approver:
+                self.db.execute("UPDATE k8s_requests SET status=?, approved_by=?, approved_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'), note=? WHERE id=?",
+                                (status, approver, note, rid))
+            else:
+                self.db.execute("UPDATE k8s_requests SET status=?, note=? WHERE id=?", (status, note, rid))
 
     def delete_cluster(self, cluster_id: str) -> bool:
         with self.db:

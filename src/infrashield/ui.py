@@ -688,7 +688,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 groups.append((p.verdict, p.rule_id, []))
             groups[-1][2].append(p)
         return page(request, "k8s_fix.html", c=c, props=props, groups=groups, counts=counts, err=err, has_key=bool(c.fix_kubeconfig),
-                    changes=s.k8s_changes(cid, 15), results=None)
+                    changes=s.k8s_changes(cid, 15), results=None, requests=s.k8s_requests(cid))
 
     @app.post("/clusters/{cid}/fix")
     async def k8s_fix_apply(request: Request, cid: str, user: str = Depends(admin)):
@@ -699,9 +699,6 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         chosen = {str(v) for v in form.getlist("pick")}
         if mode not in k8sfix.MODES:
             raise HTTPException(400, "bad mode")
-        if not c.fix_kubeconfig:
-            flash(request, "Fixing needs a separate write credential. Upload it first (section 'Fix access' below).", "err")
-            return go(f"/clusters/{cid}/fix")
         if mode == "auto_all" and form.get("ack") != "yes":
             flash(request, "Tick the confirmation box to apply everything automatically.", "err")
             return go(f"/clusters/{cid}/fix")
@@ -709,17 +706,73 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             props = analysis(s, c)
             todo = k8sfix.select(props, mode, chosen)
             if not todo:
-                flash(request, "Nothing to apply for that choice (blocked fixes are never applied).", "err")
+                flash(request, "Nothing to request for that choice (blocked fixes are never applied).", "err")
                 return go(f"/clusters/{cid}/fix")
-            ops = app.state.k8s_ops(c)
-            fresh = {p.key: p for p in props}
-            s.audit(user, "k8s.fix.start", f"{cid} mode={mode} n={len(todo)}")
-            results = await asyncio.to_thread(lambda: k8sfix.apply(ops, Store(db_path), cid, user, todo, fresh))   # own connection per thread
+            rid = k8sfix.create_request(s, cid, mode, todo, user)
         except Exception as e:  # noqa: BLE001
-            flash(request, f"Fix run stopped before changing anything: {_short(e)}", "err")
+            flash(request, f"Could not create the request: {_short(e)}", "err")
             return go(f"/clusters/{cid}/fix")
-        return page(request, "k8s_fix.html", c=c, props=[], groups=[], counts={"safe": 0, "confirm": 0, "blocked": 0}, err="", has_key=True,
-                    changes=s.k8s_changes(cid, 15), results=results)
+        flash(request, "Request created. Nothing has been changed yet: another admin must approve it.")
+        return go(f"/clusters/{cid}/requests/{rid}")
+
+    def req_ctx(s: Store, c: Cluster, rid: int, user: str):
+        import json
+        r = s.get_k8s_request(rid)
+        if not r or r["cluster_id"] != c.id:
+            raise HTTPException(404, "unknown request")
+        return dict(c=c, r=r, items=json.loads(r["body"])["items"], me=user,
+                    can_approve=r["status"] == "proposed" and (r["created_by"] != user or allow_self_approve),
+                    has_key=bool(c.fix_kubeconfig))
+
+    @app.get("/clusters/{cid}/requests/{rid}")
+    def k8s_request_page(request: Request, cid: str, rid: int, user: str = Depends(viewer)):
+        s = store()
+        return page(request, "k8s_request.html", results=None, **req_ctx(s, get_cluster(s, cid), rid, user))
+
+    @app.post("/clusters/{cid}/requests/{rid}/approve")
+    def k8s_request_approve(request: Request, cid: str, rid: int, user: str = Depends(admin)):
+        s = store()
+        get_cluster(s, cid)
+        try:
+            k8sfix.approve_request(s, cid, rid, user, allow_self=allow_self_approve)
+            flash(request, "Approved. It is valid for 24 hours. Anyone with admin rights can now apply it.")
+        except ValueError as e:
+            flash(request, str(e), "err")
+        return go(f"/clusters/{cid}/requests/{rid}")
+
+    @app.post("/clusters/{cid}/requests/{rid}/reject")
+    def k8s_request_reject(request: Request, cid: str, rid: int, user: str = Depends(admin)):
+        s = store()
+        get_cluster(s, cid)
+        try:
+            k8sfix.reject_request(s, cid, rid, user)
+            flash(request, "Request rejected. Nothing was changed.")
+        except ValueError as e:
+            flash(request, str(e), "err")
+        return go(f"/clusters/{cid}/requests/{rid}")
+
+    @app.post("/clusters/{cid}/requests/{rid}/apply")
+    async def k8s_request_apply(request: Request, cid: str, rid: int, user: str = Depends(admin)):
+        s = store()
+        c = get_cluster(s, cid)
+        if not c.fix_kubeconfig:
+            flash(request, "Fixing needs a write credential. Upload it on the Fix page first.", "err")
+            return go(f"/clusters/{cid}/requests/{rid}")
+        try:
+            todo = k8sfix.approved_items(s, cid, rid)
+            props = analysis(s, c)
+            fresh = {p.key: p for p in props}
+            ops = app.state.k8s_ops(c)
+            s.update_k8s_request(rid, "applying")
+            s.audit(user, "k8s.fix.start", f"{cid} #{rid} n={len(todo)}")
+            results = await asyncio.to_thread(lambda: k8sfix.apply(ops, Store(db_path), cid, user, todo, fresh))   # own connection per thread
+            s.update_k8s_request(rid, "applied", note=f"{sum(r.status == 'applied' for r in results)}/{len(results)} applied")
+        except Exception as e:  # noqa: BLE001
+            if s.get_k8s_request(rid)["status"] == "applying":
+                s.update_k8s_request(rid, "approved")
+            flash(request, f"Stopped before changing anything: {_short(e)}", "err")
+            return go(f"/clusters/{cid}/requests/{rid}")
+        return page(request, "k8s_request.html", results=results, **req_ctx(s, c, rid, user))
 
     @app.post("/clusters/{cid}/fixkey")
     async def k8s_fixkey(request: Request, cid: str, user: str = Depends(admin), kubeconfig: UploadFile = File(...)):

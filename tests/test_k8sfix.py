@@ -199,3 +199,31 @@ def test_stale_and_unreachable(st):
     ops = FakeOps()
     ops.up = False
     assert k8sfix.apply(ops, st, "c1", "a", [p], {p.key: p})[0].status == "skipped" and ops.log == []
+
+
+def test_four_eyes_request_lifecycle(st):
+    from datetime import datetime, timedelta, timezone
+    props = k8sfix.analyze(FACTS)
+    chosen = [p for p in props if p.key == "CLU-008:Namespace:empty"]
+    rid = k8sfix.create_request(st, "c1", "prompt", chosen, "alice")
+    with pytest.raises(ValueError, match="four-eyes"):
+        k8sfix.approve_request(st, "c1", rid, "alice")
+    with pytest.raises(ValueError, match="approved first"):
+        k8sfix.approved_items(st, "c1", rid)
+    k8sfix.approve_request(st, "c1", rid, "bob")
+    items = k8sfix.approved_items(st, "c1", rid)
+    assert items[0].key == chosen[0].key and items[0].op == chosen[0].op and items[0].name == "empty"
+    with pytest.raises(ValueError, match="24 hours"):
+        k8sfix.approved_items(st, "c1", rid, now=datetime.now(timezone.utc) + timedelta(hours=25))
+    assert st.get_k8s_request(rid)["status"] == "expired"
+    rid2 = k8sfix.create_request(st, "c1", "prompt", chosen, "alice")
+    k8sfix.approve_request(st, "c1", rid2, "bob")
+    st.db.execute("UPDATE k8s_requests SET body=replace(body,'baseline','privileged') WHERE id=?", (rid2,))
+    st.db.commit()
+    with pytest.raises(ValueError, match="hash"):
+        k8sfix.approved_items(st, "c1", rid2)                              # tampered after approval
+    with pytest.raises(ValueError, match="unknown"):
+        k8sfix.approve_request(st, "other-cluster", rid2, "bob")
+    with pytest.raises(ValueError, match="nothing"):
+        k8sfix.create_request(st, "c1", "prompt", [], "alice")
+    k8sfix.approve_request(st, "c1", k8sfix.create_request(st, "c1", "prompt", chosen, "alice"), "alice", allow_self=True)   # lab mode

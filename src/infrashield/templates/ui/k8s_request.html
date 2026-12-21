@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %} · Fix request #{{ r.id }}{% endblock %}{% block body %}
+<h1>Fix request #{{ r.id }} · {{ c.id }} <span class="pill">{{ r.status }}</span></h1>
+<div class="tip">Four-eyes rule: the admin who requested these fixes cannot approve them. The approval is tied to the exact list below and is valid for 24 hours. Before each change InfraShield re-checks the cluster and skips anything that is no longer safe.</div>
+<p class="mut">Requested by <b>{{ r.created_by }}</b> at {{ r.created_at[:16]|replace('T',' ') }}{% if r.approved_by %} · approved by <b>{{ r.approved_by }}</b> at {{ r.approved_at[:16]|replace('T',' ') }}{% endif %} · fingerprint <code>{{ r.hash[:12] }}</code></p>
+{% if results is not none %}<div class="card"><h2>Result</h2><table><thead><tr><th>Fix</th><th>Outcome</th></tr></thead><tbody>
+{% for x in results %}<tr><td>{{ x.title }}</td><td>{% if x.status == 'applied' %}<span class="pill good">applied</span>{% elif x.status == 'rolled_back' %}<span class="pill s-medium">reverted</span>{% elif x.status == 'skipped' %}<span class="pill">skipped</span>{% else %}<span class="pill s-critical">failed</span>{% endif %}<div class="mut small">{{ x.message }}</div></td></tr>{% endfor %}</tbody></table>
+<p class="hint">Run a new scan from the Overview to confirm the findings are gone. Undo is on the <a href="/clusters/{{ c.id }}/fix">Fix page</a>.</p></div>{% endif %}
+<div class="card"><h2>{{ items|length }} fix{{ 'es' if items|length != 1 }} in this request</h2><table><thead><tr><th>Fix</th><th>Risk</th></tr></thead><tbody>
+{% for i in items %}<tr><td>{{ i.title }}<div class="mut small">{{ i.key }}</div></td><td>{% if i.verdict == 'safe' %}<span class="pill good">safe</span>{% else %}<span class="pill s-medium">needs OK</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if role == 'admin' and results is none %}
+<div class="card row">
+{% if r.status == 'proposed' %}{% if can_approve %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve</button></form>
+{% else %}<span class="mut">Waiting for another admin to approve (you requested it).</span>{% endif %}{% endif %}
+{% if r.status == 'approved' %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}"><button {% if not has_key %}disabled title="Upload a write credential first"{% endif %}>Apply now</button></form>{% if not has_key %}<span class="mut">Needs a write credential: <a href="/clusters/{{ c.id }}/fix#access">Fix access</a></span>{% endif %}{% endif %}
+{% if r.status in ('proposed', 'approved') %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Reject</button></form>{% endif %}
+<a class="btn sec" href="/clusters/{{ c.id }}/fix">Back</a></div>{% endif %}
+{% endblock %}

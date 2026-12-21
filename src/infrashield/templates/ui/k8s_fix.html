@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %} · Fix {{ c.id }}{% endblock %}{% block body %}
 <h1>Fix Kubernetes · {{ c.id }}</h1>
-<div class="tip">Every fix is checked before it is made. <b>Safe</b> = nothing running depends on it. <b>Needs your OK</b> = it could affect an application, so the risk is explained and you decide. <b>Blocked</b> = InfraShield will not do it automatically because it would likely break something; you get a suggestion instead. Applied changes can be undone. <a href="/help#k8sfix">How it works</a></div>
+<div class="tip">Every fix is checked before it is made. <b>Safe</b> = nothing running depends on it. <b>Needs your OK</b> = it could affect an application, so the risk is explained and you decide. <b>Blocked</b> = InfraShield will not do it automatically because it would likely break something; you get a suggestion instead. Fixes need a second admin's approval and applied changes can be undone. <a href="/help#k8sfix">How it works</a></div>
 
 {% if results is not none %}
 <div class="card"><h2>Result</h2><table><thead><tr><th>Fix</th><th>Outcome</th></tr></thead><tbody>
@@ -27,13 +27,13 @@
 {% else %}{% if not err %}<div class="card empty"><h2>Nothing to fix</h2><p class="mut">No fixable findings were found in the live cluster.</p></div>{% endif %}{% endfor %}
 
 {% if role == 'admin' and (counts.safe or counts.confirm) %}
-<div class="card"><h2>How should fixes be applied?</h2>
+<div class="card"><h2>Which fixes should be requested?</h2>
 <label style="font-weight:500"><input type="radio" name="mode" value="prompt" checked> <b>Ask me for each fix</b> — only the ones ticked above are applied.</label>
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_safe"> <b>Apply all safe fixes automatically</b> — ignores ticks; anything that needs your OK is left alone.</label>
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_all"> <b>Apply everything allowed automatically</b> — includes fixes marked "needs your OK". Blocked fixes are still never applied.</label>
 <label style="font-weight:500;margin-left:24px"><input type="checkbox" name="ack" value="yes"> I understand this can restart applications and remove access.</label>
 <p class="hint">Before each change InfraShield re-reads the cluster, asks the API server to validate it (dry run), applies it, checks the cluster and the workload afterwards, and reverts it automatically if something looks wrong.</p>
-<button>Apply</button></div>{% endif %}
+<button>Request approval</button><p class="hint">Nothing changes yet. A second admin reviews and approves the request, then it can be applied.</p></div>{% endif %}
 </form>
 
 <div class="card" id="access"><h2>Fix access</h2>
@@ -44,6 +44,8 @@
 <input type="file" name="kubeconfig" required> <button>Save credential</button>
 <p class="hint">Create a dedicated, narrow account for this: it needs patch on namespaces, serviceaccounts, deployments, statefulsets and daemonsets, and delete/create on clusterrolebindings. Use a short-lived token and remove it afterwards.</p></form>{% endif %}{% endif %}</div>
 
+{% if requests %}<div class="card"><h2>Fix requests</h2><table><thead><tr><th>#</th><th>By</th><th>Approved by</th><th>Status</th></tr></thead><tbody>
+{% for q in requests %}<tr><td><a href="/clusters/{{ c.id }}/requests/{{ q.id }}">#{{ q.id }}</a></td><td>{{ q.created_by }}</td><td>{{ q.approved_by or '—' }}</td><td><span class="pill">{{ q.status }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
 {% if changes %}<div class="card"><h2>Changes made by InfraShield</h2><table><thead><tr><th>When</th><th>Change</th><th>By</th><th>Status</th><th></th></tr></thead><tbody>
 {% for ch in changes %}<tr><td class="small">{{ ch.ts[:16]|replace('T',' ') }}</td><td>{{ ch.title }}</td><td>{{ ch.actor }}</td><td><span class="pill">{{ ch.status }}</span></td>
 <td>{% if ch.status == 'applied' and role == 'admin' and has_key %}<form method="post" action="/clusters/{{ c.id }}/undo/{{ ch.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec" style="padding:3px 10px">Undo</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
