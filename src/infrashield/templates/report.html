@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>InfraShield report – scan {{ scan.id }}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#fff;--fg:#1a1d21;--mut:#5f6872;--line:#e3e6ea;--card:#f7f8fa;
+--critical:#b42318;--high:#d9480f;--medium:#b7791f;--low:#2b6cb0;--info:#718096;--pass:#2f855a}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e8eaed;--mut:#9aa3ad;--line:#2b3037;--card:#1c1f24;
+--critical:#f97066;--high:#fb923c;--medium:#e3b341;--low:#63a4ff;--info:#9aa3ad;--pass:#5fcf95}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 12px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.mut{color:var(--mut)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card b{display:block;font-size:26px}.bar{display:flex;align-items:center;gap:10px;margin:6px 0}
+.bar span.l{width:70px;text-transform:capitalize}.bar i{display:block;height:14px;border-radius:3px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;color:#fff}
+.s-critical{background:var(--critical)}.s-high{background:var(--high)}.s-medium{background:var(--medium)}.s-low{background:var(--low)}.s-info{background:var(--info)}
+.st-PASS{color:var(--pass)}.st-FAIL{color:var(--critical)}.st-ERROR,.st-NOT_TESTED{color:var(--mut)}
+details{border:1px solid var(--line);border-radius:8px;margin:10px 0;background:var(--card)}summary{cursor:pointer;padding:10px 14px;font-weight:600}
+details>div{padding:0 14px 12px}pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.4 ui-monospace,monospace}
+.warn{border-left:4px solid var(--high);background:var(--card);padding:10px 14px;border-radius:4px}
+</style></head><body><main>
+<h1>InfraShield security assessment</h1>
+<div class="mut">Scan {{ scan.id }} · profile {{ scan.profile }} · started {{ scan.started_at }} · generated {{ generated }}</div>
+
+<h2>Executive summary</h2>
+<div class="cards">
+ <div class="card"><b>{{ host_count }}</b>hosts in scan</div>
+ <div class="card"><b>{{ status_counts.get('FAIL',0) }}</b>failed checks</div>
+ <div class="card"><b>{{ coverage }}%</b>checks assessed (pass/fail)</div>
+ <div class="card"><b>{{ status_counts.get('ERROR',0) + status_counts.get('NOT_TESTED',0) }}</b>error / not tested</div>
+ <div class="card"><b>{{ unreachable|length }}</b>unreachable hosts</div>
+</div>
+{% if unreachable or status_counts.get('ERROR',0) or status_counts.get('NOT_TESTED',0) %}
+<p class="warn">Results are incomplete. Checks that errored, were not tested, or ran on unreachable hosts are <b>unknown</b>, not compliant. Coverage above is the share of checks with a definite pass or fail.</p>
+{% endif %}
+
+<h2>Failed checks by severity</h2>
+{% for s in sev_order %}<div class="bar"><span class="l">{{ s }}</span><i class="s-{{ s }}" style="width:{{ (sev_counts.get(s,0) / maxsev * 60)|round|int }}%;min-width:{{ 2 if sev_counts.get(s,0) else 0 }}px"></i><span>{{ sev_counts.get(s,0) }}</span></div>{% endfor %}
+
+<h2>Priority findings (critical and high)</h2>
+{% if top %}<table><tr><th>Severity</th><th>Asset</th><th>Rule</th><th>Finding</th><th>Observed</th></tr>
+{% for f in top %}<tr><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.asset_id }}</td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td>{{ f.actual }}</td></tr>{% endfor %}</table>
+{% else %}<p class="mut">No critical or high failures among assessed checks.</p>{% endif %}
+
+{% if unreachable %}<h2>Unreachable hosts</h2><table><tr><th>Asset</th><th>Reason</th></tr>
+{% for h in unreachable %}<tr><td>{{ h.asset_id }}</td><td>{{ h.detail }}</td></tr>{% endfor %}</table>{% endif %}
+
+<h2>Findings by host</h2>
+{% for a in assets %}<details {% if a.worst in ('critical','high') %}open{% endif %}><summary>{{ a.asset_id }}
+ <span class="mut">— {% if a.reachable %}{{ a.counts.get('FAIL',0) }} failed, {{ a.counts.get('PASS',0) }} passed, {{ a.counts.get('ERROR',0) + a.counts.get('NOT_TESTED',0) }} unknown{% else %}unreachable{% endif %}</span></summary><div>
+{% if a.reachable %}<table><tr><th>Status</th><th>Severity</th><th>Rule</th><th>Title</th><th>Actual</th></tr>
+{% for f in a.findings %}<tr><td class="st-{{ f.status.value }}">{{ f.status.value }}</td><td>{{ f.severity.value }}</td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td>{{ f.actual }}</td></tr>
+{% if f.status.value == 'FAIL' and f.evidence %}<tr><td colspan="5"><pre>{{ f.evidence }}</pre><span class="mut">rule v{{ f.rule_version }} · {{ f.component }} · {{ f.observed_at.strftime('%Y-%m-%d %H:%M UTC') }}</span></td></tr>{% endif %}{% endfor %}</table>
+{% else %}<p>{{ a.detail }}</p>{% endif %}</div></details>{% endfor %}
+
+<h2>Scope and limitations</h2>
+<p class="mut">Automated, read-only configuration assessment using InfraShield's own rules. It is not a penetration test and not a compliance certification. Package findings rely on the distribution's own update metadata. Evidence is redacted; no passwords or keys are collected.</p>
+</main></body></html>

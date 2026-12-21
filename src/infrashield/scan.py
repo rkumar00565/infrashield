@@ -1,0 +1,52 @@
+"""Scan runner: connect, collect, evaluate, persist. Bounded concurrency, per-host isolation."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+
+from . import adapters, collectors, connectivity, engine
+from .models import Asset, Finding
+from .store import Store
+
+
+@dataclass
+class HostResult:
+    asset_id: str
+    reachable: bool
+    detail: str = ""
+    findings: list[Finding] | None = None
+
+
+async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostResult:
+    try:
+        conn = await connectivity.connect(asset)
+    except Exception as e:  # noqa: BLE001 - unreachable hosts are recorded, never marked compliant
+        return HostResult(asset.id, False, f"{type(e).__name__}: {e}")
+    try:
+        facts = await collectors.collect(conn, engine.needed_collectors(rules))
+        found = engine.evaluate(asset, facts, rules)
+        for tool in tools:
+            found += await adapters.run_adapter(conn, asset, tool)
+        return HostResult(asset.id, True, findings=found)
+    finally:
+        conn.close()
+
+
+async def scan_all(assets: list[Asset], rules, concurrency: int = 10, tools: tuple[str, ...] = ()) -> list[HostResult]:
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(a: Asset) -> HostResult:
+        async with sem:
+            return await scan_asset(a, rules, tools)
+
+    return await asyncio.gather(*(one(a) for a in assets))
+
+
+def persist(store: Store, profile: str, results: list[HostResult]) -> int:
+    scan_id = store.start_scan(profile)
+    for r in results:
+        store.add_scan_host(scan_id, r.asset_id, r.reachable, r.detail)
+        for f in r.findings or []:
+            store.add_finding(scan_id, f)
+    store.audit("cli", "scan.complete", f"scan {scan_id}: {len(results)} hosts")
+    return scan_id

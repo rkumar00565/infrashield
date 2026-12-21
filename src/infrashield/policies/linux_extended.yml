@@ -1,0 +1,623 @@
+# Extended Linux rules (generated once, now maintained by hand).
+# PKG-010's end-of-support table is manual: review it each quarter.
+# YAML 1.1: quote yes/no values.
+rules:
+- id: SSH-007
+  title: SSH permits weak ciphers
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: ciphers
+    not_contains: [3des, arcfour, blowfish, -cbc]
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-008
+  title: SSH permits weak MAC algorithms
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: macs
+    not_contains: [md5, umac-64@, hmac-sha1-96, hmac-ripemd160]
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-009
+  title: SSH permits weak key exchange algorithms
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: kexalgorithms
+    not_contains: [diffie-hellman-group1-sha1, diffie-hellman-group14-sha1, diffie-hellman-group-exchange-sha1]
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-010
+  title: SSH idle timeout not set or too long
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected: {option: clientaliveinterval, min: 1, max: 300}
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-011
+  title: SSH ClientAliveCountMax too high
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected: {option: clientalivecountmax, max: 3}
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-012
+  title: SSH TCP forwarding enabled
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected:
+    option: allowtcpforwarding
+    allowed: ['no']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-013
+  title: SSH host-based authentication enabled
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: hostbasedauthentication
+    allowed: ['no']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-014
+  title: SSH does not ignore rhosts files
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: ignorerhosts
+    allowed: ['yes']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-015
+  title: SSH permits user environment
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: permituserenvironment
+    allowed: ['no']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-016
+  title: SSH LogLevel not INFO or VERBOSE
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected:
+    option: loglevel
+    allowed: [info, verbose]
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-017
+  title: SSH login banner not configured
+  category: ssh
+  severity: info
+  check: sshd_option
+  expected:
+    option: banner
+    not_contains: [none]
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-018
+  title: SSH MaxSessions too high
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected: {option: maxsessions, max: 10}
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-020
+  title: SSH agent forwarding enabled
+  category: ssh
+  severity: low
+  check: sshd_option
+  expected:
+    option: allowagentforwarding
+    allowed: ['no']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-021
+  title: SSH GatewayPorts enabled
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected:
+    option: gatewayports
+    allowed: ['no']
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: NET-006
+  title: ICMP redirects are sent
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.all.send_redirects
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-007
+  title: ICMP redirects accepted by default interfaces
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.default.accept_redirects
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-008
+  title: Secure ICMP redirects accepted
+  category: network
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.all.secure_redirects
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-009
+  title: Suspicious packets not logged
+  category: network
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.all.log_martians
+    allowed: ['1']
+  reversibility: reversible
+- id: NET-020
+  title: ICMP broadcast echo requests answered
+  category: network
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.icmp_echo_ignore_broadcasts
+    allowed: ['1']
+  reversibility: reversible
+- id: NET-021
+  title: Bogus ICMP error responses not ignored
+  category: network
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.icmp_ignore_bogus_error_responses
+    allowed: ['1']
+  reversibility: reversible
+- id: NET-022
+  title: IPv6 redirects accepted
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: net.ipv6.conf.all.accept_redirects
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-023
+  title: Reverse path filtering off on default interfaces
+  category: network
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.default.rp_filter
+    allowed: ['1', '2']
+  reversibility: reversible
+- id: NET-024
+  title: Source-routed packets accepted on default interfaces
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: net.ipv4.conf.default.accept_source_route
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-025
+  title: IPv6 source-routed packets accepted
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: net.ipv6.conf.all.accept_source_route
+    allowed: ['0']
+  reversibility: reversible
+- id: NET-012
+  title: NFS, RPC or SMB exposed on a non-loopback address
+  category: network
+  severity: medium
+  check: no_public_listener
+  expected:
+    ports: [111, 2049, 139, 445]
+  reversibility: manual
+- id: NET-013
+  title: etcd or kubelet port exposed (expected on some Kubernetes nodes)
+  category: network
+  severity: medium
+  check: no_public_listener
+  expected:
+    ports: [2379, 2380, 10250, 10255]
+  reversibility: manual
+- id: NET-014
+  title: SNMP, VNC, X11, Elasticsearch or RabbitMQ UI exposed
+  category: network
+  severity: medium
+  check: no_public_listener
+  expected:
+    ports: [161, 5900, 6000, 9200, 15672]
+  reversibility: manual
+- id: NET-015
+  title: Unauthenticated Docker API port exposed
+  category: network
+  severity: critical
+  check: no_public_listener
+  expected:
+    ports: [2375]
+  reversibility: manual
+- id: KRN-004
+  title: Kernel log readable by unprivileged users
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: kernel.dmesg_restrict
+    allowed: ['1']
+  reversibility: reversible
+- id: KRN-005
+  title: ptrace not restricted
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: kernel.yama.ptrace_scope
+    allowed: ['1', '2', '3']
+  reversibility: reversible
+- id: KRN-006
+  title: Unprivileged BPF allowed
+  category: kernel
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: kernel.unprivileged_bpf_disabled
+    allowed: ['1', '2']
+  reversibility: reversible
+- id: KRN-007
+  title: BPF JIT hardening off
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: net.core.bpf_jit_harden
+    allowed: ['2']
+  reversibility: reversible
+- id: KRN-008
+  title: Hardlink protection disabled
+  category: kernel
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: fs.protected_hardlinks
+    allowed: ['1']
+  reversibility: reversible
+- id: KRN-009
+  title: Symlink protection disabled
+  category: kernel
+  severity: medium
+  check: sysctl_equals
+  expected:
+    key: fs.protected_symlinks
+    allowed: ['1']
+  reversibility: reversible
+- id: KRN-010
+  title: Magic SysRq fully enabled
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected:
+    key: kernel.sysrq
+    allowed: ['0']
+  reversibility: reversible
+- id: KRN-011
+  title: Uncommon filesystem or network kernel modules loaded
+  category: kernel
+  severity: low
+  check: fact_regex
+  expected: {fact: lsmod, pattern: ^(cramfs|freevxfs|jffs2|hfs|hfsplus|udf|dccp|sctp|rds|tipc)$, must_match: false}
+  reversibility: reversible
+- id: FIL-005
+  title: /etc/group permissions too open
+  category: files
+  severity: medium
+  check: file_mode
+  expected: {path: /etc/group, max_mode: '644', owner: root}
+  reversibility: reversible
+- id: FIL-006
+  title: /etc/crontab permissions too open
+  category: files
+  severity: medium
+  check: file_mode
+  expected: {path: /etc/crontab, max_mode: '600', owner: root}
+  reversibility: reversible
+- id: FIL-007
+  title: /etc/cron.d permissions too open
+  category: files
+  severity: low
+  check: file_mode
+  expected: {path: /etc/cron.d, max_mode: '755', owner: root}
+  reversibility: reversible
+- id: FIL-008
+  title: /etc/sudoers permissions too open
+  category: files
+  severity: high
+  check: file_mode
+  expected: {path: /etc/sudoers, max_mode: '440', owner: root}
+  reversibility: reversible
+- id: FIL-009
+  title: SSH host private key permissions too open
+  category: files
+  severity: high
+  check: file_mode
+  expected: {path_glob: /etc/ssh/ssh_host_*_key, max_mode: '600', owner: root}
+  reversibility: reversible
+- id: DOC-001
+  title: Docker socket accessible beyond root and docker group
+  category: containers
+  severity: medium
+  check: file_mode
+  expected: {path: /var/run/docker.sock, max_mode: '660', owner: root}
+  reversibility: reversible
+- id: FIL-010
+  title: World-writable files in system directories
+  category: files
+  severity: medium
+  check: fact_empty
+  expected: {fact: world_writable}
+  reversibility: manual
+- id: FIL-011
+  title: Files without a valid owner or group
+  category: files
+  severity: low
+  check: fact_empty
+  expected: {fact: unowned}
+  reversibility: manual
+- id: FIL-012
+  title: SUID binaries outside the expected set (review)
+  category: files
+  severity: low
+  check: suid_unexpected
+  expected:
+    allowed: [su, sudo, passwd, chsh, chfn, gpasswd, newgrp, mount, umount, ping, ping6, fusermount*, ssh-keysign, dbus-daemon-launch-helper, polkit-agent-helper-1, unix_chkpwd, pam_timestamp_check, userhelper,
+      chage, expiry, write, wall, crontab, newuidmap, newgidmap, unix_update, mount.nfs, snap-confine]
+  reversibility: manual
+- id: ACC-003
+  title: System account with an interactive login shell
+  category: accounts
+  severity: medium
+  check: fact_empty
+  expected: {fact: system_accts_shells}
+  reversibility: manual
+- id: ACC-004
+  title: Duplicate UIDs in /etc/passwd
+  category: accounts
+  severity: high
+  check: fact_empty
+  expected: {fact: dup_uids}
+  reversibility: manual
+- id: ACC-005
+  title: Duplicate usernames in /etc/passwd
+  category: accounts
+  severity: medium
+  check: fact_empty
+  expected: {fact: dup_users}
+  reversibility: manual
+- id: ACC-010
+  title: .rhosts or hosts.equiv present
+  category: accounts
+  severity: high
+  check: fact_empty
+  expected: {fact: rhosts}
+  reversibility: manual
+- id: ACC-011
+  title: Maximum password age too long
+  category: accounts
+  severity: medium
+  check: kv_file
+  expected: {fact: login_defs, key: PASS_MAX_DAYS, max: 365}
+  reversibility: reversible
+- id: ACC-012
+  title: Minimum password age not set
+  category: accounts
+  severity: low
+  check: kv_file
+  expected: {fact: login_defs, key: PASS_MIN_DAYS, min: 1}
+  reversibility: reversible
+- id: ACC-013
+  title: Password expiry warning period too short
+  category: accounts
+  severity: low
+  check: kv_file
+  expected: {fact: login_defs, key: PASS_WARN_AGE, min: 7}
+  reversibility: reversible
+- id: ACC-014
+  title: Default umask too permissive
+  category: accounts
+  severity: low
+  check: kv_file
+  expected:
+    fact: login_defs
+    key: UMASK
+    allowed: ['027', '077', '0027', '0077']
+  reversibility: reversible
+- id: ACC-015
+  title: Weak password hashing method
+  category: accounts
+  severity: medium
+  check: kv_file
+  expected:
+    fact: login_defs
+    key: ENCRYPT_METHOD
+    allowed: [SHA512, YESCRYPT]
+  reversibility: reversible
+- id: PAM-001
+  title: Password quality enforcement not configured
+  category: accounts
+  severity: medium
+  check: fact_regex
+  expected: {fact: pam_policy, pattern: pam_(pwquality|passwdqc), must_match: true}
+  reversibility: manual
+- id: PAM-002
+  title: Failed-login lockout not configured
+  category: accounts
+  severity: medium
+  check: fact_regex
+  expected: {fact: pam_policy, pattern: pam_(faillock|tally2), must_match: true}
+  reversibility: manual
+- id: SVC-011
+  title: File-sharing service running
+  category: services
+  severity: low
+  check: service_not_active
+  expected:
+    units: [nfs-server, smbd, nmbd]
+  reversibility: reversible
+- id: SVC-012
+  title: Network service running that should run only when required
+  category: services
+  severity: low
+  check: service_not_active
+  expected:
+    units: [snmpd, tftpd-hpa, isc-dhcp-server, named, slapd, squid, dovecot]
+  reversibility: reversible
+- id: SVC-020
+  title: No system logging service active
+  category: services
+  severity: medium
+  check: service_active_any
+  expected:
+    units: [rsyslog, syslog-ng, systemd-journald]
+  reversibility: reversible
+- id: SVC-021
+  title: Mandatory access control (AppArmor or SELinux) not enforcing
+  category: services
+  severity: medium
+  check: mac_enforced
+  expected: {}
+  reversibility: manual
+- id: SVC-022
+  title: Automatic security updates not enabled
+  category: services
+  severity: low
+  check: service_active_any
+  expected:
+    units: [unattended-upgrades, dnf-automatic.timer, dnf-automatic-install.timer]
+  reversibility: reversible
+- id: MNT-001
+  title: /dev/shm missing nodev, nosuid or noexec
+  category: files
+  severity: low
+  check: mount_option
+  expected:
+    target: /dev/shm
+    options: [nodev, nosuid, noexec]
+  reversibility: reversible
+- id: MNT-002
+  title: /tmp missing nodev or nosuid
+  category: files
+  severity: low
+  check: mount_option
+  expected:
+    target: /tmp
+    options: [nodev, nosuid]
+    if_mounted: true
+  reversibility: reversible
+- id: PKG-010
+  title: OS release past end of standard vendor support
+  category: patching
+  severity: high
+  check: os_eol
+  expected:
+    table:
+      ubuntu: {'14.04': '2019-04-30', '16.04': '2021-04-30', '18.04': '2023-05-31', '20.04': '2025-05-31', '22.04': '2027-04-30', '24.04': '2029-04-30'}
+      debian: {'9': '2022-06-30', '10': '2024-06-30', '11': '2026-08-31', '12': '2028-06-30'}
+      centos: {'6': '2020-11-30', '7': '2024-06-30', '8': '2021-12-31'}
+      rhel: {'7': '2024-06-30', '8': '2029-05-31', '9': '2032-05-31'}
+      rocky: {'8': '2029-05-31', '9': '2032-05-31'}
+      almalinux: {'8': '2029-03-01', '9': '2032-05-31'}
+  reversibility: manual
+
+- id: SSH-023
+  title: SSH keyboard-interactive authentication enabled
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected: {option: kbdinteractiveauthentication, allowed: ['no']}
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: SSH-024
+  title: SSH offers DSA host key algorithm
+  category: ssh
+  severity: medium
+  check: sshd_option
+  expected: {option: hostkeyalgorithms, not_contains: [ssh-dss]}
+  reversibility: reversible
+  remediation_role: openssh_hardening
+- id: NET-016
+  title: Additional database or data-store port exposed on a non-loopback address
+  category: network
+  severity: high
+  check: no_public_listener
+  expected: {ports: [1433, 1521, 9042, 5984]}
+  reversibility: manual
+- id: NET-026
+  title: IPv6 redirects accepted by default interfaces
+  category: network
+  severity: medium
+  check: sysctl_equals
+  expected: {key: net.ipv6.conf.default.accept_redirects, allowed: ['0']}
+  reversibility: reversible
+- id: KRN-012
+  title: kexec loading not disabled
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected: {key: kernel.kexec_load_disabled, allowed: ['1']}
+  reversibility: reversible
+- id: KRN-014
+  title: Protected regular files and FIFOs not enforced
+  category: kernel
+  severity: low
+  check: sysctl_equals
+  expected: {key: fs.protected_regular, allowed: ['1', '2']}
+  reversibility: reversible
+- id: FIL-014
+  title: /root directory permissions too open
+  category: files
+  severity: medium
+  check: file_mode
+  expected: {path: /root, max_mode: '700', owner: root}
+  reversibility: reversible
+- id: FIL-015
+  title: /etc/shadow- backup permissions too open
+  category: files
+  severity: medium
+  check: file_mode
+  expected: {path: /etc/shadow-, max_mode: '640', owner: root}
+  reversibility: reversible
+- id: ACC-016
+  title: Password hash stored in /etc/passwd instead of shadow
+  category: accounts
+  severity: high
+  check: fact_empty
+  expected: {fact: passwd_nonshadow}
+  reversibility: manual
+- id: PKG-011
+  title: Reboot pending after updates
+  category: patching
+  severity: low
+  check: fact_empty
+  expected: {fact: reboot_required}
+  reversibility: manual

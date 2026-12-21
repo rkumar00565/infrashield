@@ -1,0 +1,59 @@
+rules:
+  - {id: SSH-001, title: Direct root SSH login permitted, category: ssh, severity: high, check: sshd_option,
+     expected: {option: permitrootlogin, allowed: ["no", prohibit-password, without-password]}, remediation_role: openssh_hardening, reversibility: reversible}
+  - {id: SSH-002, title: SSH password authentication enabled, category: ssh, severity: medium, check: sshd_option,
+     expected: {option: passwordauthentication, allowed: ["no"]}, remediation_role: openssh_hardening, reversibility: reversible}
+  - {id: SSH-003, title: Empty SSH passwords permitted, category: ssh, severity: high, check: sshd_option,
+     expected: {option: permitemptypasswords, allowed: ["no"]}, remediation_role: openssh_hardening, reversibility: reversible}
+  - {id: SSH-004, title: SSH MaxAuthTries too high, category: ssh, severity: low, check: sshd_option,
+     expected: {option: maxauthtries, max: 4}, remediation_role: openssh_hardening, reversibility: reversible}
+  - {id: SSH-005, title: SSH X11 forwarding enabled, category: ssh, severity: low, check: sshd_option,
+     expected: {option: x11forwarding, allowed: ["no"]}, remediation_role: openssh_hardening, reversibility: reversible}
+  - {id: SSH-006, title: SSH LoginGraceTime too long, category: ssh, severity: low, check: sshd_option,
+     expected: {option: logingracetime, max: 60}, remediation_role: openssh_hardening, reversibility: reversible}
+
+  - {id: NET-001, title: IPv4 forwarding enabled, category: network, severity: medium, check: sysctl_equals,
+     expected: {key: net.ipv4.ip_forward, allowed: ["0"]}, reversibility: reversible}
+  - {id: NET-002, title: ICMP redirects accepted, category: network, severity: medium, check: sysctl_equals,
+     expected: {key: net.ipv4.conf.all.accept_redirects, allowed: ["0"]}, reversibility: reversible}
+  - {id: NET-003, title: Source-routed packets accepted, category: network, severity: medium, check: sysctl_equals,
+     expected: {key: net.ipv4.conf.all.accept_source_route, allowed: ["0"]}, reversibility: reversible}
+  - {id: NET-004, title: TCP SYN cookies disabled, category: network, severity: medium, check: sysctl_equals,
+     expected: {key: net.ipv4.tcp_syncookies, allowed: ["1"]}, reversibility: reversible}
+  - {id: NET-005, title: Reverse path filtering disabled, category: network, severity: low, check: sysctl_equals,
+     expected: {key: net.ipv4.conf.all.rp_filter, allowed: ["1", "2"]}, reversibility: reversible}
+  - {id: NET-010, title: Telnet/rsh/FTP port exposed, category: network, severity: high, check: no_public_listener,
+     expected: {ports: [23, 513, 514, 21]}, reversibility: manual}
+  - {id: NET-011, title: Database port exposed on non-loopback address, category: network, severity: high, check: no_public_listener,
+     expected: {ports: [3306, 5432, 27017, 6379, 11211]}, reversibility: manual}
+
+  - {id: KRN-001, title: ASLR not fully enabled, category: kernel, severity: medium, check: sysctl_equals,
+     expected: {key: kernel.randomize_va_space, allowed: ["2"]}, reversibility: reversible}
+  - {id: KRN-002, title: Core dumps from SUID programs allowed, category: kernel, severity: low, check: sysctl_equals,
+     expected: {key: fs.suid_dumpable, allowed: ["0"]}, reversibility: reversible}
+  - {id: KRN-003, title: Kernel pointers exposed to unprivileged users, category: kernel, severity: low, check: sysctl_equals,
+     expected: {key: kernel.kptr_restrict, allowed: ["1", "2"]}, reversibility: reversible}
+
+  - {id: FIL-001, title: /etc/shadow permissions too open, category: files, severity: high, check: file_mode,
+     expected: {path: /etc/shadow, max_mode: "640", owner: root}, reversibility: reversible}
+  - {id: FIL-002, title: /etc/gshadow permissions too open, category: files, severity: high, check: file_mode,
+     expected: {path: /etc/gshadow, max_mode: "640", owner: root}, reversibility: reversible}
+  - {id: FIL-003, title: /etc/passwd permissions too open, category: files, severity: medium, check: file_mode,
+     expected: {path: /etc/passwd, max_mode: "644", owner: root}, reversibility: reversible}
+  - {id: FIL-004, title: /etc/ssh/sshd_config permissions too open, category: files, severity: medium, check: file_mode,
+     expected: {path: /etc/ssh/sshd_config, max_mode: "644", owner: root}, reversibility: reversible}
+
+  - {id: ACC-001, title: Non-root account with UID 0, category: accounts, severity: critical, check: only_root_uid0, expected: {}, reversibility: manual}
+  - {id: ACC-002, title: Account with empty password, category: accounts, severity: critical, check: no_empty_passwords, expected: {}, reversibility: manual}
+
+  - {id: SVC-001, title: No time synchronisation service active, category: services, severity: medium, check: service_active_any,
+     expected: {units: [chronyd, chrony, systemd-timesyncd, ntp, ntpd]}, remediation_role: time_sync, reversibility: reversible}
+  - {id: SVC-002, title: Audit daemon not running, category: services, severity: medium, check: service_active_any,
+     expected: {units: [auditd]}, remediation_role: auditd, reversibility: reversible}
+  - {id: SVC-003, title: Host firewall not active, category: services, severity: medium, check: service_active_any,
+     expected: {units: [ufw, firewalld, nftables]}, reversibility: manual}
+  - {id: SVC-010, title: Legacy or unnecessary network service running, category: services, severity: medium, check: service_not_active,
+     expected: {units: [telnet.socket, rsh.socket, vsftpd, rpcbind, avahi-daemon, cups]}, reversibility: reversible}
+
+  - {id: PKG-001, title: Pending security updates, category: patching, severity: high, check: security_updates_pending,
+     expected: {max: 0}, reversibility: manual}
