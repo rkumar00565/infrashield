@@ -153,3 +153,12 @@ def test_absent_docker_is_not_tested():
     f = facts(GOOD)
     f["file_perms"] = Fact(GOOD["file_perms"].replace("660 root docker /var/run/docker.sock\n", ""), ok=True)
     assert by_id(engine.evaluate(ASSET, f, engine.load_rules()))["DOC-001"].status == Status.NOT_TESTED
+
+
+def test_fact_empty_reports_cap_honestly():
+    from infrashield import engine
+    from infrashield.collectors import Fact
+    exp = {"fact": "unowned"}
+    few = engine.CHECKS["fact_empty"][0](dict(unowned=Fact("\n".join(f"/f{i}" for i in range(3)), ok=True)), exp)
+    many = engine.CHECKS["fact_empty"][0](dict(unowned=Fact("\n".join(f"/f{i}" for i in range(50)), ok=True)), exp)
+    assert few.actual == "3 found" and "50 or more" in many.actual and "capped" in many.actual

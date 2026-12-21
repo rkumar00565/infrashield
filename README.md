@@ -37,7 +37,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 136 passed
+uv run pytest            # expect: 137 passed
 uv run infrashield --help
 ```
 

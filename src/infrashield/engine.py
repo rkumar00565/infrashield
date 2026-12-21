@@ -173,11 +173,16 @@ def file_mode(facts: Facts, exp: dict) -> Outcome:
     return Outcome(Status.FAIL if bad else Status.PASS, actual="; ".join(bad) or lines[0], evidence="\n".join(lines))
 
 
+LIST_CAP = 50   # keep in step with `head -50` in collectors.py
+
+
 @check("fact_empty", lambda exp: [exp["fact"]])
 def fact_empty(facts: Facts, exp: dict) -> Outcome:
     lines = [l for l in facts[exp["fact"]].stdout.splitlines() if l.strip()]
-    return Outcome(Status.FAIL if lines else Status.PASS, actual=f"{len(lines)} found",
-                   evidence="\n".join(lines[:20]))
+    # collectors cap their listings (head -50): at the cap the true count is unknown, so say so
+    capped = len(lines) >= LIST_CAP
+    actual = f"{len(lines)} or more found (listing capped at {LIST_CAP})" if capped else f"{len(lines)} found"
+    return Outcome(Status.FAIL if lines else Status.PASS, actual=actual, evidence="\n".join(lines[:20]))
 
 
 @check("fact_regex", lambda exp: [exp["fact"]])
