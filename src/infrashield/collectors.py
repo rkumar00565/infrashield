@@ -55,6 +55,20 @@ COLLECTORS: dict[str, str] = {
         "ps -eo args= | awk '{n=split($1,a,\"/\"); b=a[n]; if (b ~ /^(kubelet|kube-apiserver|"
         "kube-controller-manager|kube-scheduler|etcd|kube-proxy)$/) print}'"
     ),
+    "apps_services": (
+        "systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '{print $1}'"
+    ),
+    "apps_versions": (
+        'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin:/usr/local/bin"; '
+        "for b in nginx haproxy sshd httpd apache2 mysqld mariadbd postgres redis-server mongod docker containerd; do "
+        "command -v $b >/dev/null 2>&1 && echo \"$b $(rpm -q --whatprovides $(command -v $b) 2>/dev/null | head -1 || true)"
+        "$(dpkg -S $(command -v $b) 2>/dev/null | head -1)\"; done; true"
+    ),
+    "k8s_master": (
+        "for u in k3s rke2-server kubelet; do systemctl is-active $u 2>/dev/null | sed \"s/^/$u /\"; done; "
+        "[ -f /etc/kubernetes/manifests/kube-apiserver.yaml ] && echo kubeadm-apiserver; "
+        "[ -f /etc/rancher/rke2/rke2.yaml ] && echo rke2-kubeconfig; [ -f /etc/rancher/k3s/k3s.yaml ] && echo k3s-kubeconfig; true"
+    ),
     "rke2_perms": "sudo -n /usr/local/libexec/infrashield/rke2-perms",
     "rke2_config": "sudo -n /usr/local/libexec/infrashield/rke2-config",
     "login_defs": "grep -Ev '^[[:space:]]*(#|$)' /etc/login.defs",
@@ -98,7 +112,7 @@ Facts = dict[str, Fact]
 
 # Collectors whose legitimate output may be empty (success = exit status 0).
 EMPTY_OK = {
-    "roles", "rke2_config",
+    "roles", "rke2_config", "apps_services", "apps_versions", "k8s_master",
     "empty_password_accounts", "pending_security_updates", "system_accts_shells", "dup_uids", "dup_users",
     "passwd_nonshadow", "reboot_required", "rhosts", "world_writable", "unowned", "suid_files", "pam_policy",
 }

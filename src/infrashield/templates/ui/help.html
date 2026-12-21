@@ -51,6 +51,10 @@
 <ol><li><b>Preview</b> shows the exact lines that would change. Nothing happens yet.</li><li><b>A different admin approves.</b> The person who made a plan cannot approve it (four-eyes). Approval expires after 24 hours and is tied to the exact plan contents.</li><li><b>Apply</b> runs inside the maintenance window, on a canary host first, then in batches.</li><li><b>Verify and roll back.</b> If a check fails after applying, changes are rolled back automatically. You can also roll back by hand.</li></ol>
 <div class="tip">Fixes use a separate <code>infrashield-fix</code> account which is only enabled when you opt in during onboarding.</div></div>
 
+<div class="card" id="apps"><h2>Applications, nodes, pods and skipping</h2>
+<p>Every scan also records <b>what is running</b>. On a host: its services and open ports. On a Kubernetes cluster: its <b>nodes</b>, <b>pods</b> and container images, with risky pod settings (privileged, host network, host path, <code>:latest</code> images) shown as threats.</p>
+<p>The <a href="/apps">Applications</a> page shows known vulnerabilities in installed software. This is <b>show-only</b>: InfraShield never changes applications. It needs <b>Trivy</b> on the server; use <i>Scan with applications</i> on that page. If you add a server that is a Kubernetes master, its page offers to add the cluster for you.</p>
+<p>Press <b>Skip</b> next to an item you accept or will handle elsewhere (give a short reason). It disappears from lists but is kept, recorded in the audit log, and can be brought back with <i>show skipped</i> then <i>Un-skip</i>.</p></div>
 <div class="card" id="k8sfix"><h2>Kubernetes fixes: how InfraShield avoids breaking your apps</h2>
 <p>Open <i>Fix…</i> next to a cluster on the Overview. Every proposed change is analysed against the live cluster and gets one of three verdicts:</p>
 <dl class="gl"><dt><span class="pill good">safe</span></dt><dd>Nothing running depends on it (for example, enforcing Pod Security where every pod already complies).</dd>

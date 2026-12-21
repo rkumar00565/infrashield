@@ -523,7 +523,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         if mine:
             fl = sorted((f for f in s.findings(mine["scan"]) if f.asset_id == a.id and f.status == Status.FAIL),
                         key=lambda f: (SEV.index(f.severity.value), f.rule_id))
-        return page(request, "host_detail.html", a=a, findings=fl, latest=mine["scan"] if mine else None,
+        inv = s.get_inventory(mine["scan"], a.id) if mine else None
+        has_cluster = any(c.id.startswith(a.id) or c.id == a.id + "-k8s" for c in s.list_clusters())
+        return page(request, "host_detail.html", a=a, findings=fl, latest=mine["scan"] if mine else None, inv=inv,
+                    offer_cluster=bool(inv and inv.get("k8s_master")) and not has_cluster,
                     keys_ready=(keydir / "id_ed25519.pub").exists(), pending=request.session.pop("pending_key", None))
 
     @app.get("/hosts/{host_id}/onboard.sh")
@@ -740,7 +743,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         if row and row["scan"]:
             fl = sorted((f for f in s.findings(row["scan"]["scan"]) if f.asset_id == cid and f.status == Status.FAIL),
                         key=lambda f: (SEV.index(f.severity.value), f.rule_id))
-        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, sev_order=SEV, has_key=bool(c.fix_kubeconfig),
+        inv = s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None
+        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, inv=inv, skips=s.skips(), sev_order=SEV, has_key=bool(c.fix_kubeconfig),
                     requests=s.k8s_requests(cid, 5), changes=s.k8s_changes(cid, 5))
 
     # ------------------------------------------------ kubernetes fixes
@@ -920,7 +924,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     # ------------------------------------------------ scanning
     @app.post("/scan")
-    def scan_start(request: Request, user: str = Depends(admin), group: str = Form(""), only: str = Form("")):
+    def scan_start(request: Request, user: str = Depends(admin), group: str = Form(""), only: str = Form(""), apps: str = Form("")):
         s = store()
         if not s.list_assets() and not s.list_clusters():
             flash(request, "Add a host or cluster first.", "err")
@@ -929,7 +933,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
         def work(log):
             st = Store(db_path)
-            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "", only or None)
+            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "trivy" if apps else "", only or None)
             st.audit(user, "scan.ui", f"scan {sid} {label}")
             log.append(f"Scan {sid} finished" + (f"; {down} unreachable" if down else ""))
             return f"/scans/{sid}"
@@ -947,18 +951,67 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         return page(request, "scans.html", scans=store().list_scans())
 
     @app.get("/scans/{sid}")
-    def scan_page(request: Request, sid: int, user: str = Depends(viewer), status: str = "FAIL"):
+    def scan_page(request: Request, sid: int, user: str = Depends(viewer), status: str = "FAIL", asset: str = "",
+                  skipped: int = 0):
         s = store()
         sc = s.get_scan(sid)
         if not sc:
             raise HTTPException(404, "unknown scan")
-        fl = [f for f in s.findings(sid) if f.status != Status.NOT_APPLICABLE and (status == "ALL" or f.status.value == status)]
-        fl.sort(key=lambda f: (f.status != Status.FAIL, SEV.index(f.severity.value), f.asset_id, f.rule_id))
+        skips = s.skips()
+        allf = [f for f in s.findings(sid) if f.status != Status.NOT_APPLICABLE]
+        counts: dict[str, int] = {}
+        for f in allf:
+            if f.status == Status.FAIL and (f.asset_id, f.rule_id, f.component) not in skips:
+                counts[f.asset_id] = counts.get(f.asset_id, 0) + 1
+        fl = [f for f in allf if (status == "ALL" or f.status.value == status) and (not asset or f.asset_id == asset)
+              and (skipped or (f.asset_id, f.rule_id, f.component) not in skips)]
+        fl.sort(key=lambda f: (f.asset_id, f.status != Status.FAIL, SEV.index(f.severity.value), f.rule_id))
         fixable = set(hardening.load_fixes())
         prev = [x["id"] for x in s.list_scans() if x["id"] < sid][:1]
-        hosts = [{**h, "detail": friendly(h.get("detail", ""))} for h in s.scan_hosts(sid)]
+        hosts = [{**h, "detail": friendly(h.get("detail", "")), "kind": "cluster" if s.get_asset(h["asset_id"]) is None else "host",
+                  "fails": counts.get(h["asset_id"], 0)} for h in s.scan_hosts(sid)]
+        kinds = {h["asset_id"]: h["kind"] for h in hosts}
         return page(request, "scan.html", sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
-                    flt=status, prev=prev[0] if prev else None)
+                    flt=status, asset=asset, show_skipped=skipped, skips=skips, kinds=kinds,
+                    prev=prev[0] if prev else None)
+
+    @app.post("/skip")
+    def skip_finding(request: Request, user: str = Depends(admin), asset: str = Form(""), rule: str = Form(""),
+                     component: str = Form(""), reason: str = Form(""), undo: str = Form(""), back: str = Form("/apps")):
+        s = store()
+        if not (asset and rule):
+            raise HTTPException(400, "missing finding")
+        if undo:
+            s.remove_skip(asset, rule, component)
+            s.audit(user, "finding.unskip", f"{asset} {rule} {component}")
+        else:
+            s.add_skip(asset, rule, component, reason[:200], user)
+            s.audit(user, "finding.skip", f"{asset} {rule} {component}: {reason[:80]}")
+        return go(back if back.startswith("/") and not back.startswith("//") else "/apps")
+
+    @app.get("/apps")
+    def apps_page(request: Request, user: str = Depends(viewer), skipped: int = 0):
+        s = store()
+        _, rows, _ = overview_rows(s)
+        skips = s.skips()
+        out = []
+        for r in rows:
+            if not r["scan"] or not r["scan"]["reachable"]:
+                out.append({"r": r, "inv": None, "vulns": [], "hidden": 0, "scanned": False})
+                continue
+            sid = r["scan"]["scan"]
+            fs = [f for f in s.findings(sid) if f.asset_id == r["id"] and f.tool.startswith("trivy")]
+            scanned = any(f.status == Status.FAIL for f in fs) or any(f.tool.startswith("trivy") and f.rule_id != "TRIVY-AVAILABLE"
+                                                                    for f in fs)
+            gap = next((f for f in fs if f.rule_id == "TRIVY-AVAILABLE"), None)
+            vulns = [f for f in fs if f.status == Status.FAIL]
+            vulns.sort(key=lambda f: (SEV.index(f.severity.value), f.component, f.rule_id))
+            hidden = sum(1 for f in vulns if (f.asset_id, f.rule_id, f.component) in skips)
+            if not skipped:
+                vulns = [f for f in vulns if (f.asset_id, f.rule_id, f.component) not in skips]
+            out.append({"r": r, "inv": s.get_inventory(sid, r["id"]), "vulns": vulns[:300], "more": max(0, len(vulns) - 300),
+                        "hidden": hidden, "scanned": scanned and gap is None, "gap": gap.actual if gap else "", "sid": sid})
+        return page(request, "apps.html", items=out, skips=skips, show_skipped=skipped)
 
     @app.get("/scans/{sid}/report.html")
     def scan_report(sid: int, user: str = Depends(viewer)):

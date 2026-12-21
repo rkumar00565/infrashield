@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block body %}<h1>{{ a.id }} <span class="mut">{{ a.host }}:{{ a.port }}</span></h1>
 <div class="tip">Work down the steps: onboard the server, pin its host key (this proves it is really your server), then test the connection. <a href="/help#faq">Connection problems?</a></div>
+{% if offer_cluster %}<div class="banner"><div class="grow"><b>This server is a Kubernetes master ({{ inv.k8s_master }}).</b><br><span class="mut">InfraShield can also scan the cluster itself: nodes, pods and cluster threats. Add it as a cluster?</span></div>
+{% if role == 'admin' %}<a class="btn" href="/enroll">Add as cluster (one-command setup)</a>{% endif %}<a class="btn sec" href="/clusters/new">Add manually</a></div>{% endif %}
 <div class="steps">
 <div class="card step"><div><b>Onboard the server</b> <span class="mut">(the server owner runs this once, as root)</span><br>
 {% if keys_ready %}<a class="btn sec" href="/hosts/{{ a.id }}/onboard.sh">Download onboarding script</a>
@@ -17,6 +19,9 @@
 <div class="card step"><div><b>Test the connection</b><br>{% if role == 'admin' %}<form method="post" action="/hosts/{{ a.id }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Test connection</button></form>{% endif %}</div></div>
 <div class="card step"><div><b>Scan</b><br>{% if role == 'admin' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ a.id }}"><button>Scan this host</button></form>{% endif %}</div></div>
 <div class="card step"><div><b>Fix</b><br><span class="mut">Open a scan, choose <i>Fix vulnerabilities</i>, preview the exact changes, get a second admin to approve, then apply in the maintenance window. Failed checks roll back automatically.</span><br>{% if latest and findings and role == 'admin' %}<a class="btn" href="/scans/{{ latest }}/fix">Preview fixes from scan #{{ latest }}</a>{% elif not latest %}<span class="mut">Scan first.</span>{% endif %}</div></div></div>
+{% if inv %}<h2>What is running on this host</h2><div class="card"><p class="mut small">Services: {% for sv in inv.services %}<span class="tag">{{ sv }}</span>{% else %}none detected{% endfor %}</p>
+{% if inv.ports %}<table><tr><th>Protocol</th><th>Listening on</th><th>Process</th></tr>{% for p in inv.ports[:40] %}<tr><td>{{ p.proto }}</td><td>{{ p.address }}</td><td>{{ p.process or '—' }}</td></tr>{% endfor %}</table>{% endif %}
+<p class="hint"><a href="/apps">Application vulnerabilities →</a></p></div>{% endif %}
 {% if role == 'admin' %}<details class="card"><summary>Remove this host</summary><form method="post" action="/hosts/{{ a.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}">
 <p class="mut">Removes it from InfraShield (past scan results are kept). It does not change the server: ask the owner to run <code>sh infrashield-onboard.sh revoke</code>.</p>
 <label>Type <code>{{ a.id }}</code> to confirm</label><input name="confirm" autocomplete="off"> <button class="danger">Delete host</button></form></details>{% endif %}

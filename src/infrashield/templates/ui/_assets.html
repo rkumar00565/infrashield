@@ -5,3 +5,7 @@
 {% elif not r.scan.reachable %}<span class="pill s-high" title="{{ r.scan.detail }}">unreachable</span>
 {% elif r.scan.fails %}<span class="pill s-{{ r.scan.worst }}">{{ r.scan.worst }} risk</span>
 {% else %}<span class="pill good">clean</span>{% endif %}{% endmacro %}
+
+{% macro kind(k, id) %}<span class="kind {{ 'k8s' if k == 'cluster' else 'host' }}"><em>{{ 'K8s' if k == 'cluster' else 'Host' }}</em><a href="/{{ 'clusters' if k == 'cluster' else 'hosts' }}/{{ id }}">{{ id }}</a></span>{% endmacro %}
+{% macro skipform(f, csrf, back, skips) %}{% set key = (f.asset_id, f.rule_id, f.component) %}<form class="mini-form" method="post" action="/skip"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="asset" value="{{ f.asset_id }}"><input type="hidden" name="rule" value="{{ f.rule_id }}"><input type="hidden" name="component" value="{{ f.component }}"><input type="hidden" name="back" value="{{ back }}">
+{% if key in skips %}<input type="hidden" name="undo" value="1"><button class="sec mini" title="Skipped by {{ skips[key].actor }}{% if skips[key].reason %}: {{ skips[key].reason }}{% endif %}">Un-skip</button>{% else %}<input name="reason" placeholder="why skip?" maxlength="200"><button class="sec mini">Skip</button>{% endif %}</form>{% endmacro %}

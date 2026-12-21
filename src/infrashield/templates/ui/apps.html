@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% import "_assets.html" as A %}{% block body %}<h1>Applications and their vulnerabilities</h1>
+<p class="lead">What is running on each host and Kubernetes cluster, and the known vulnerabilities in it. This view is <b>show-only</b>: InfraShield does not change applications. Skip anything you accept or will handle elsewhere; skipped items are hidden but kept, and can be brought back.</p>
+<div class="tip">Host application vulnerabilities come from <b>Trivy</b>, which must be installed on the server (the onboarding script adds a safe helper for it). Use <i>Scan with applications</i> on a host to run it. Cluster images are listed on the cluster page. <a href="/help#apps">More</a></div>
+<p class="mut"><a href="?skipped={{ 0 if show_skipped else 1 }}">{{ 'Hide' if show_skipped else 'Show' }} skipped items</a></p>
+{% for it in items %}{% set r = it.r %}
+<div class="assethead">{{ A.kind(r.kind, r.id) }} {{ A.status(r) }}<span class="grow"></span>{% if role == 'admin' and r.kind == 'host' %}<form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="only" value="{{ r.id }}"><input type="hidden" name="apps" value="1"><button class="sec mini">Scan with applications</button></form>{% endif %}</div>
+{% if not it.inv and not r.scan %}<p class="mut">Not scanned yet.</p>
+{% elif r.kind == 'cluster' %}<p>{% if it.inv %}<b>{{ it.inv.nodes|length }}</b> nodes · <b>{{ it.inv.pods|length }}</b> pods · <b>{{ it.inv.images|length }}</b> distinct images. {% endif %}<a href="/clusters/{{ r.id }}">Open nodes, pods and threats →</a></p>
+{% else %}
+{% if it.inv %}<p class="mut small">Running services: {% for sv in it.inv.services %}<span class="tag">{{ sv }}</span>{% else %}none detected{% endfor %}</p>
+{% if it.inv.binaries %}<p class="mut small">Installed server software: {% for b in it.inv.binaries %}<span class="tag">{{ b.binary }}{% if b.package %} · {{ b.package[:48] }}{% endif %}</span>{% endfor %}</p>{% endif %}
+{% else %}<p class="mut small">No inventory yet. Run a new scan.</p>{% endif %}
+{% if it.vulns %}<table><tr><th>Severity</th><th>CVE</th><th>Component</th><th>Detail</th>{% if role == 'admin' %}<th></th>{% endif %}</tr>
+{% for f in it.vulns %}{% set sk = (f.asset_id, f.rule_id, f.component) in skips %}<tr class="{{ 'skipped' if sk }}"><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.rule_id }}</td><td>{{ f.component }}</td><td class="mut small">{{ f.title[:100] }} — {{ f.actual }}</td>{% if role == 'admin' %}<td>{{ A.skipform(f, csrf, '/apps?skipped=' ~ show_skipped, skips) }}</td>{% endif %}</tr>{% endfor %}</table>
+{% if it.more %}<p class="mut small">{{ it.more }} more not shown; see the scan page or CSV.</p>{% endif %}
+{% elif it.scanned %}<p><span class="pill good">no known vulnerabilities</span>{% if it.hidden %} <span class="mut small">({{ it.hidden }} skipped)</span>{% endif %}</p>
+{% else %}<p class="mut">Application vulnerability scan not run{% if it.gap %}: {{ it.gap }}{% endif %}.</p>{% endif %}
+{% endif %}{% else %}<div class="card empty"><h2>Nothing to show yet</h2><p class="mut">Add a host or cluster and run a scan.</p></div>{% endfor %}{% endblock %}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from . import adapters, collectors, connectivity, engine, k8s
+from . import adapters, appinv, collectors, connectivity, engine, k8s
 from .models import Asset, Cluster, Finding
 from .store import Store
 
@@ -15,6 +15,7 @@ class HostResult:
     reachable: bool
     detail: str = ""
     findings: list[Finding] | None = None
+    inventory: dict | None = None
 
 
 async def gather_facts(conn, rules) -> dict:
@@ -35,9 +36,11 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
     try:
         facts = await gather_facts(conn, rules)
         found = engine.evaluate(asset, facts, rules)
+        facts.update(await collectors.collect(conn, [n for n in appinv.APP_EXTRA_COLLECTORS if n not in facts]))
+        inv = appinv.host_inventory(facts)
         for tool in tools:
             found += await adapters.run_adapter(conn, asset, tool)
-        return HostResult(asset.id, True, findings=found)
+        return HostResult(asset.id, True, findings=found, inventory=inv)
     finally:
         conn.close()
 
@@ -47,7 +50,8 @@ async def scan_cluster(cluster: Cluster, rules) -> HostResult:
         facts = await k8s.collect_cluster(cluster)
     except Exception as e:  # noqa: BLE001 - unreachable or invalid clusters are recorded, never marked compliant
         return HostResult(cluster.id, False, f"{type(e).__name__}: {e}")
-    return HostResult(cluster.id, True, findings=engine.evaluate(cluster, facts, rules, target="cluster"))
+    found = engine.evaluate(cluster, facts, rules, target="cluster")
+    return HostResult(cluster.id, True, findings=found, inventory=appinv.cluster_inventory(facts, found))
 
 
 async def scan_clusters(clusters: list[Cluster], rules, concurrency: int = 3) -> list[HostResult]:
@@ -76,5 +80,7 @@ def persist(store: Store, profile: str, results: list[HostResult], tools: tuple[
         store.add_scan_host(scan_id, r.asset_id, r.reachable, r.detail)
         for f in r.findings or []:
             store.add_finding(scan_id, f)
+        if r.inventory:
+            store.add_inventory(scan_id, r.asset_id, r.inventory)
     store.audit("cli", "scan.complete", f"scan {scan_id}: {len(results)} hosts")
     return scan_id

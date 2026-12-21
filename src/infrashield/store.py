@@ -97,6 +97,21 @@ CREATE TABLE IF NOT EXISTS findings (
   data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_findings_asset ON findings(asset_id, rule_id);
+CREATE TABLE IF NOT EXISTS inventory (
+  scan_id INTEGER NOT NULL,
+  asset_id TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (scan_id, asset_id)
+);
+CREATE TABLE IF NOT EXISTS skips (
+  asset_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  component TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL,
+  ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+  PRIMARY KEY (asset_id, rule_id, component)
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -263,6 +278,27 @@ class Store:
     def findings(self, scan_id: int) -> list[Finding]:
         rows = self.db.execute("SELECT data FROM findings WHERE scan_id=?", (scan_id,)).fetchall()
         return [Finding.model_validate(json.loads(r["data"])) for r in rows]
+
+    def add_inventory(self, scan_id: int, asset_id: str, data: dict) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO inventory(scan_id, asset_id, data) VALUES(?,?,?)",
+                            (scan_id, asset_id, json.dumps(data)))
+
+    def get_inventory(self, scan_id: int, asset_id: str) -> dict | None:
+        r = self.db.execute("SELECT data FROM inventory WHERE scan_id=? AND asset_id=?", (scan_id, asset_id)).fetchone()
+        return json.loads(r["data"]) if r else None
+
+    def add_skip(self, asset_id: str, rule_id: str, component: str, reason: str, actor: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO skips(asset_id, rule_id, component, reason, actor) VALUES(?,?,?,?,?)",
+                            (asset_id, rule_id, component, reason, actor))
+
+    def remove_skip(self, asset_id: str, rule_id: str, component: str) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM skips WHERE asset_id=? AND rule_id=? AND component=?", (asset_id, rule_id, component))
+
+    def skips(self) -> dict[tuple[str, str, str], dict]:
+        return {(r["asset_id"], r["rule_id"], r["component"]): dict(r) for r in self.db.execute("SELECT * FROM skips")}
 
     # plans
     def save_plan(self, hash_: str, body: str, actor: str) -> str:
