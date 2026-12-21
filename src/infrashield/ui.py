@@ -395,6 +395,39 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         flash(request, ("Connected: " if v.ok else "Failed: ") + v.detail, "ok" if v.ok else "err")
         return go(f"/hosts/{host_id}")
 
+    @app.post("/hosts/{host_id}/delete")
+    def host_delete(request: Request, host_id: str, user: str = Depends(admin), confirm: str = Form("")):
+        s = store()
+        get_host(s, host_id)
+        if confirm.strip() != host_id:
+            flash(request, "Type the host name exactly to confirm deletion.", "err")
+            return go(f"/hosts/{host_id}")
+        plans = s.open_plans_for(host_id)
+        if plans:
+            flash(request, f"Cannot delete: open fix plan(s) include this host ({', '.join(plans)}).", "err")
+            return go(f"/hosts/{host_id}")
+        s.delete_asset(host_id)
+        s.audit(user, "host.delete", host_id)
+        flash(request, f"Host {host_id} removed. Past scan results are kept. On the server, run `sh infrashield-onboard.sh revoke` to remove access.")
+        return go("/")
+
+    @app.post("/clusters/{cluster_id}/delete")
+    def cluster_delete(request: Request, cluster_id: str, user: str = Depends(admin), confirm: str = Form("")):
+        s = store()
+        c = next((x for x in s.list_clusters() if x.id == cluster_id), None)
+        if not c:
+            raise HTTPException(404, "unknown cluster")
+        if confirm.strip() != cluster_id:
+            flash(request, "Type the cluster name exactly to confirm deletion.", "err")
+            return go("/")
+        s.delete_cluster(cluster_id)
+        kc = Path(c.kubeconfig)
+        if kc.parent == kubedir and kc.is_file():       # only files we stored ourselves
+            kc.unlink()
+        s.audit(user, "cluster.delete", cluster_id)
+        flash(request, f"Cluster {cluster_id} removed and its stored kubeconfig deleted. Past scan results are kept. Also remove the read-only account on the cluster.")
+        return go("/")
+
     # ------------------------------------------------ clusters
     @app.get("/clusters/new")
     def cluster_new(request: Request, user: str = Depends(viewer)):

@@ -106,6 +106,23 @@ class Store:
         assets = [Asset.model_validate_json(r["data"]) for r in rows]
         return [a for a in assets if group is None or group in a.groups]
 
+    def delete_asset(self, asset_id: str) -> bool:
+        with self.db:
+            return self.db.execute("DELETE FROM assets WHERE id=?", (asset_id,)).rowcount > 0
+
+    def delete_cluster(self, cluster_id: str) -> bool:
+        with self.db:
+            return self.db.execute("DELETE FROM clusters WHERE id=?", (cluster_id,)).rowcount > 0
+
+    def open_plans_for(self, target_id: str) -> list[str]:
+        """Ids of proposed/approved plans that include this host."""
+        import json
+        out = []
+        for r in self.db.execute("SELECT id, body FROM plans WHERE status IN ('proposed','approved')"):
+            if any(i.get("asset_id") == target_id for i in json.loads(r["body"]).get("items", [])):
+                out.append(r["id"])
+        return out
+
     def upsert_cluster(self, c: Cluster) -> None:
         with self.db:
             self.db.execute("INSERT INTO clusters(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",

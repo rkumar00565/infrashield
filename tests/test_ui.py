@@ -229,3 +229,34 @@ def test_cli_user_management(tmp_path):
     assert r.invoke(app, ["ui", "add-user", "bad name", "--db", db]).exit_code == 2
     assert "carol" in r.invoke(app, ["ui", "list-users", "--db", db]).output
     assert r.invoke(app, ["ui", "serve", "--db", str(tmp_path / "empty.db")]).exit_code == 2     # refuses without users
+
+
+def test_delete_host_and_cluster(env):
+    db, client, tokens, app = env
+    a, v = client("alice"), client("vic")
+    sid = seed_scan(db)
+    assert v.post("/hosts/web-1/delete", data={"csrf": csrf(v), "confirm": "web-1"}).status_code == 403
+    post(a, "/hosts/web-1/delete", confirm="wrong")
+    assert Store(db).get_asset("web-1")
+    pid = post(a, f"/scans/{sid}/fix").headers["location"].rsplit("/", 1)[1]
+    post(a, "/hosts/web-1/delete", confirm="web-1")                        # blocked by open plan
+    assert Store(db).get_asset("web-1") and "open fix plan" in a.get("/hosts/web-1").text
+    Store(db).set_plan_status(pid, "cancelled")
+    post(a, "/hosts/web-1/delete", confirm="web-1")
+    assert Store(db).get_asset("web-1") is None and Store(db).findings(sid)         # history kept
+    assert Store(db).db.execute("SELECT 1 FROM audit WHERE action='host.delete'").fetchone()
+    # cluster: stored kubeconfig removed, unmanaged paths never touched
+    tk = csrf(a, "/clusters/new")
+    a.post("/clusters/new", data={"csrf": tk, "id": "prod", "context": "ctx"}, files={"kubeconfig": ("k.yaml", KUBE)})
+    path = Store(db).list_clusters()[0].kubeconfig
+    post(a, "/clusters/prod/delete", confirm="nope")
+    assert Store(db).list_clusters()
+    post(a, "/clusters/prod/delete", confirm="prod")
+    import os
+    assert not Store(db).list_clusters() and not os.path.exists(path)
+    outside = db.parent / "mine.yaml"
+    outside.write_text(KUBE)
+    from infrashield.models import Cluster
+    Store(db).upsert_cluster(Cluster(id="ext", kubeconfig=str(outside)))
+    post(a, "/clusters/ext/delete", confirm="ext")
+    assert outside.exists()
