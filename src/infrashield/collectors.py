@@ -62,7 +62,7 @@ COLLECTORS: dict[str, str] = {
     "mounts": "findmnt -rn -o TARGET,OPTIONS",
     "selinux": "getenforce 2>/dev/null || echo unavailable",
     "system_accts_shells": (
-        r"awk -F: '$3<1000 && $3!=0 && $7!~/(nologin|false|sync|shutdown|halt)$/ {print $1\":\"$7}' /etc/passwd"
+        r"""awk -F: '$3<1000 && $3!=0 && $7!~/(nologin|false|sync|shutdown|halt)$/ {print $1 ":" $7}' /etc/passwd"""
     ),
     "passwd_nonshadow": "awk -F: '$2!=\"x\"{print $1}' /etc/passwd",
     "reboot_required": "test -e /var/run/reboot-required && echo reboot-required; true",
@@ -80,8 +80,9 @@ COLLECTORS: dict[str, str] = {
         "grep -rEh '^[[:space:]]*[^#[:space:]].*pam_(pwquality|passwdqc|faillock|tally2)' /etc/pam.d 2>/dev/null; true"
     ),
     "pending_security_updates": (
-        "if command -v apt-get >/dev/null; then apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security' || true; "
-        "elif command -v dnf >/dev/null; then dnf -q updateinfo list security 2>/dev/null | wc -l; fi; true"
+        # root helper (dnf needs root to read its metadata); apt can be queried unprivileged as a fallback
+        "sudo -n /usr/local/libexec/infrashield/security-updates 2>/dev/null || "
+        "{ command -v apt-get >/dev/null 2>&1 && apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security'; true; }"
     ),
 }
 

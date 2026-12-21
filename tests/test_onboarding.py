@@ -83,3 +83,15 @@ def test_remediation_mode_is_opt_in_syntactically_valid_and_tightly_sudoed(tmp_p
         onboarding.render_script(KEY, fix_pubkey=FIXKEY, fix_user="infrashield")
     with pytest.raises(ValueError):
         onboarding.render_script(KEY, fix_pubkey="command=\"rm\" " + FIXKEY)
+
+
+def test_security_updates_helper_installed_and_awk_collector_runs(tmp_path):
+    s = onboarding.render_script(KEY)
+    assert "write_helper security-updates" in s
+    assert "infrashield ALL=(root) NOPASSWD: /usr/local/libexec/infrashield/security-updates \"\"" in s
+    from infrashield import collectors
+    passwd = tmp_path / "passwd"
+    passwd.write_text("root:x:0:0::/root:/bin/bash\nbin:x:1:1::/bin:/sbin/nologin\ngames:x:12:100::/usr/games:/bin/bash\nalice:x:1000:1000::/home/a:/bin/bash\n")
+    cmd = collectors.COLLECTORS["system_accts_shells"].replace("/etc/passwd", str(passwd))
+    out = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.strip() == "games:/bin/bash", out.stderr

@@ -33,6 +33,12 @@ HELPERS = {
         '  if [ -f "$f" ]; then grep -Eiv \'(token|secret|password)\' "$f" || true; fi\n'
         "done"
     ),
+    "security-updates": (
+        'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\n'
+        "if command -v apt-get >/dev/null 2>&1; then apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security' || true\n"
+        "elif command -v dnf >/dev/null 2>&1; then dnf -q updateinfo list security </dev/null 2>/dev/null | grep -c '/Sec\\.' || true\n"
+        "else exit 1; fi"
+    ),
     "run-trivy": "exec trivy rootfs --quiet --format json --scanners vuln --severity CRITICAL,HIGH,MEDIUM /",
 }
 
