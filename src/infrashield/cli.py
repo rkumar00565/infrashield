@@ -8,7 +8,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import adapters, compare as comparing, connectivity, hardening, onboarding, engine, inventory, report as reporting, scan as scanner
+from . import adapters, compare as comparing, connectivity, hardening, onboarding, engine, inventory, report as reporting, schedule as schedule_mod, scan as scanner
 from .store import Store
 
 app = typer.Typer(help="InfraShield: agentless security assessment and hardening.", no_args_is_help=True)
@@ -268,6 +268,82 @@ def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.O
         html_out.write_text(comparing.render_html(Store(db), c), encoding="utf-8")
         console.print(f"HTML comparison written to {html_out}")
     raise typer.Exit(1 if n["new"] else (2 if (n["unknown"] or n["coverage_lost"] or n["hosts_not_compared"]) else 0))
+
+
+schedule_app = typer.Typer(help="Scheduled scans. A cron/systemd timer calls `schedule run-due`; there is no daemon.")
+app.add_typer(schedule_app, name="schedule")
+
+
+def _os_user() -> str:
+    import getpass
+    return getpass.getuser()
+
+
+@schedule_app.command("add")
+def schedule_add(name: str, daily_at: str | None = typer.Option(None, "--daily-at", help="HH:MM in --tz"),
+                 every_hours: int | None = typer.Option(None, "--every-hours"),
+                 tz: str = typer.Option("UTC"), group: str | None = typer.Option(None),
+                 profile: str = typer.Option("production-safe"), tools: str = typer.Option(""),
+                 out_dir: Path = typer.Option(Path(".infrashield/scheduled"), "--out-dir", help="Reports are written here"),
+                 db: Path = DB_OPTION):
+    """Create or replace a scheduled scan."""
+    try:
+        schedule_mod.add(Store(db), name, group=group, profile=profile, tools=tools, daily_at=daily_at,
+                         every_hours=every_hours, tz=tz, out_dir=out_dir, actor=_os_user())
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    console.print(f"[green]Schedule {name} saved.[/green] Make sure a timer runs `infrashield schedule run-due` "
+                  "(see `infrashield schedule crontab`).")
+
+
+@schedule_app.command("list")
+def schedule_list(db: Path = DB_OPTION):
+    t = Table("Name", "When", "Group", "Enabled", "Last run", "Last scan", "Last result")
+    for s in schedule_mod.list_all(Store(db)):
+        when = f"daily {s['daily_at']} {s['tz']}" if s["daily_at"] else f"every {s['every_hours']}h"
+        t.add_row(s["name"], when, s["group_name"] or "all", "yes" if s["enabled"] else "no", s["last_run_at"] or "-",
+                  str(s["last_scan_id"] or "-"), s["last_result"])
+    console.print(t)
+
+
+@schedule_app.command("remove")
+def schedule_remove(name: str, db: Path = DB_OPTION):
+    if not schedule_mod.remove(Store(db), name, _os_user()):
+        console.print("[red]No such schedule.[/red]")
+        raise typer.Exit(2)
+
+
+@schedule_app.command("enable")
+def schedule_enable(name: str, db: Path = DB_OPTION):
+    if not schedule_mod.set_enabled(Store(db), name, True, _os_user()):
+        raise typer.Exit(2)
+
+
+@schedule_app.command("disable")
+def schedule_disable(name: str, db: Path = DB_OPTION):
+    if not schedule_mod.set_enabled(Store(db), name, False, _os_user()):
+        raise typer.Exit(2)
+
+
+@schedule_app.command("run-due")
+def schedule_run_due(name: str | None = typer.Option(None, "--name", help="Only this schedule"), db: Path = DB_OPTION):
+    """Run schedules that are due. Exit 0 clean/nothing due, 1 new failures, 2 incomplete/error/busy."""
+    results = schedule_mod.run_due(Store(db), only=name)
+    if results is None:
+        console.print("[yellow]Another run-due is in progress; skipping.[/yellow]")
+        raise typer.Exit(2)
+    if not results:
+        console.print("Nothing due.")
+    for r in results:
+        console.print(f"{r.name}: scan {r.scan_id or '-'}: {r.detail}")
+    raise typer.Exit(max((r.exit_code for r in results), default=0))
+
+
+@schedule_app.command("crontab")
+def schedule_crontab(db: Path = DB_OPTION):
+    """Print a crontab line that checks for due scans every 15 minutes."""
+    console.print(schedule_mod.crontab_line(db), soft_wrap=True, markup=False, highlight=False)
 
 
 harden_app = typer.Typer(help="Plan, approve and apply reviewed hardening fixes.", no_args_is_help=True)

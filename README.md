@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 111 passed
+uv run pytest            # expect: 117 passed
 uv run infrashield --help
 ```
 
@@ -186,6 +186,19 @@ uv run infrashield compare --from 1 --to 2 --csv diff.csv              # adds ca
 ```
 CSV cells starting with `=`, `+`, `-`, `@` are prefixed with `'` so spreadsheets never execute them. Exports carry summary fields only (no raw evidence).
 
+## 8c. Scheduled scans
+
+There is no daemon. Schedules live in the database; a cron/systemd timer on the operator machine asks "what is due?" every 15 minutes.
+
+```bash
+uv run infrashield schedule add nightly-prod --daily-at 02:00 --tz Asia/Kolkata --group prod
+uv run infrashield schedule add weekly-all --every-hours 168
+uv run infrashield schedule list            # also: enable / disable / remove NAME
+uv run infrashield schedule crontab         # prints the crontab line to paste into `crontab -e`
+uv run infrashield schedule run-due         # what the timer runs; safe to run by hand
+```
+Each run writes `scan-N.html`, `scan-N.csv` and, against that schedule's previous scan, `compare-A-N.html/.csv` into `--out-dir` (default `.infrashield/scheduled`). A missed slot runs once, not repeatedly; overlapping runs are blocked by a lock file. `run-due` exits 0 clean or nothing due, 1 new failures, 2 incomplete/error, so your timer or monitoring can alert on it. Runs use the same read-only assessment account; a scan that fails is recorded in `schedule list` and the audit log. Nothing is sent anywhere: wire alerting to the exit code or the report folder yourself.
+
 ## 9. Compare two scans
 
 ```bash
@@ -276,5 +289,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              111 tests
+tests/              117 tests
 ```
