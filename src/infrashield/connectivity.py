@@ -36,20 +36,25 @@ async def fetch_host_key(host: str, port: int = 22) -> tuple[str, str]:
     return pub, key.get_fingerprint("sha256")
 
 
-def _client_options(asset: Asset) -> dict:
+def _client_options(asset: Asset, remediation: bool = False) -> dict:
     if not asset.host_key:
         raise HostKeyNotPinned(f"{asset.id}: host key not pinned; run `infrashield trust {asset.id}`")
     pinned = asyncssh.import_public_key(asset.host_key)
     opts: dict = {
         "host": asset.host,
         "port": asset.port,
-        "username": asset.username,
+        "username": asset.fix_username if remediation else asset.username,
         "known_hosts": ([pinned], [], []),
         "password": None,
         "kbdint_auth": False,
         "login_timeout": CONNECT_TIMEOUT,
     }
-    if asset.auth in ("key", "cert"):
+    if remediation:
+        if not asset.fix_key_path:
+            raise ValueError(f"{asset.id}: fix_key_path required for remediation access")
+        opts["client_keys"] = [asset.fix_key_path]
+        opts["agent_path"] = None
+    elif asset.auth in ("key", "cert"):
         if not asset.key_path:
             raise ValueError(f"{asset.id}: key_path required for auth={asset.auth}")
         opts["client_keys"] = [asset.key_path]
@@ -63,14 +68,14 @@ def _client_options(asset: Asset) -> dict:
     return opts
 
 
-async def connect(asset: Asset) -> asyncssh.SSHClientConnection:
-    return await asyncio.wait_for(asyncssh.connect(**_client_options(asset)), CONNECT_TIMEOUT + 5)
+async def connect(asset: Asset, remediation: bool = False) -> asyncssh.SSHClientConnection:
+    return await asyncio.wait_for(asyncssh.connect(**_client_options(asset, remediation)), CONNECT_TIMEOUT + 5)
 
 
 async def run(conn: asyncssh.SSHClientConnection, command: str, timeout: int = COMMAND_TIMEOUT,
-              max_output: int = MAX_OUTPUT) -> CommandResult:
+              max_output: int = MAX_OUTPUT, input: str | None = None) -> CommandResult:
     """Run a fixed, reviewed command. Never interpolate untrusted values into it."""
-    r = await asyncio.wait_for(conn.run(command, check=False), timeout)
+    r = await asyncio.wait_for(conn.run(command, check=False, input=input), timeout)
     return CommandResult(
         stdout=str(r.stdout or "")[:max_output],
         stderr=str(r.stderr or "")[:max_output],

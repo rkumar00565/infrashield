@@ -16,6 +16,27 @@ CREATE TABLE IF NOT EXISTS clusters (
   id TEXT PRIMARY KEY,
   data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS plans (
+  id TEXT PRIMARY KEY,
+  hash TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  approved_by TEXT,
+  approved_at TEXT,
+  approved_hash TEXT
+);
+CREATE TABLE IF NOT EXISTS remediations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  plan_id TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  job_id TEXT NOT NULL DEFAULT '',
+  ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 CREATE TABLE IF NOT EXISTS scans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   profile TEXT NOT NULL,
@@ -132,6 +153,36 @@ class Store:
     def findings(self, scan_id: int) -> list[Finding]:
         rows = self.db.execute("SELECT data FROM findings WHERE scan_id=?", (scan_id,)).fetchall()
         return [Finding.model_validate(json.loads(r["data"])) for r in rows]
+
+    # plans
+    def save_plan(self, hash_: str, body: str, actor: str) -> str:
+        with self.db:
+            n = self.db.execute("SELECT COUNT(*) FROM plans").fetchone()[0] + 1
+            pid = f"PLAN-{n:03d}"
+            self.db.execute("INSERT INTO plans(id, hash, body, created_by, created_at) VALUES(?,?,?,?,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))",
+                            (pid, hash_, body, actor))
+        return pid
+
+    def get_plan(self, plan_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM plans WHERE id=?", (plan_id,)).fetchone()
+        return dict(row) if row else None
+
+    def approve_plan(self, plan_id: str, actor: str, hash_: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE plans SET status='approved', approved_by=?, approved_hash=?, "
+                            "approved_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE id=?", (actor, hash_, plan_id))
+
+    def set_plan_status(self, plan_id: str, status: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE plans SET status=? WHERE id=?", (status, plan_id))
+
+    def add_remediation(self, plan_id: str, asset_id: str, rule_id: str, status: str, detail: str, job_id: str) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO remediations(plan_id, asset_id, rule_id, status, detail, job_id) VALUES(?,?,?,?,?,?)",
+                            (plan_id, asset_id, rule_id, status, detail, job_id))
+
+    def remediations(self, plan_id: str) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM remediations WHERE plan_id=? ORDER BY id", (plan_id,)).fetchall()]
 
     def audit(self, actor: str, action: str, detail: str = "") -> None:
         with self.db:

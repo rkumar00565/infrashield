@@ -28,6 +28,7 @@ HEADER_ALIASES = {
     "auth": "auth", "authentication": "auth", "auth_method": "auth",
     "key": "key_path", "key_path": "key_path", "identity_file": "key_path",
     "cert": "cert_path", "cert_path": "cert_path",
+    "fix_key": "fix_key_path", "fix_key_path": "fix_key_path", "fix_user": "fix_username", "fix_username": "fix_username",
     "jump": "jump_host", "jump_host": "jump_host", "bastion": "jump_host",
     "env": "environment", "environment": "environment",
     "groups": "groups", "group": "groups",

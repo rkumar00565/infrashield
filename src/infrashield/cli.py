@@ -8,7 +8,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import adapters, compare as comparing, connectivity, onboarding, engine, inventory, report as reporting, scan as scanner
+from . import adapters, compare as comparing, connectivity, hardening, onboarding, engine, inventory, report as reporting, scan as scanner
 from .store import Store
 
 app = typer.Typer(help="InfraShield: agentless security assessment and hardening.", no_args_is_help=True)
@@ -184,10 +184,11 @@ app.add_typer(onboard_app, name="onboard")
 
 @onboard_app.command("script")
 def onboard_script(pubkey: Path = typer.Option(..., "--pubkey", exists=True), out: Path = typer.Option(Path("onboard.sh"), "--out"),
-                   user: str = typer.Option("infrashield"), source: str | None = typer.Option(None, "--source", help="Restrict logins to these IPs/CIDRs (comma-separated)")):
+                   user: str = typer.Option("infrashield"), source: str | None = typer.Option(None, "--source", help="Restrict logins to these IPs/CIDRs (comma-separated)"),
+                   fix_pubkey: Path | None = typer.Option(None, "--fix-pubkey", exists=True, help="Add enable/disable-remediation modes using this SEPARATE public key")):
     """Write the reviewable root onboarding script for a client server."""
     try:
-        out.write_text(onboarding.render_script(pubkey.read_text(), user, source), encoding="utf-8")
+        out.write_text(onboarding.render_script(pubkey.read_text(), user, source, fix_pubkey.read_text() if fix_pubkey else None), encoding="utf-8")
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(1)
@@ -241,6 +242,121 @@ def compare(from_scan: int = typer.Option(..., "--from"), to_scan: int = typer.O
     if json_out:
         json_out.write_text(json.dumps(c.to_dict(), indent=2), encoding="utf-8")
     raise typer.Exit(1 if n["new"] else (2 if (n["unknown"] or n["coverage_lost"] or n["hosts_not_compared"]) else 0))
+
+
+harden_app = typer.Typer(help="Plan, approve and apply reviewed hardening fixes.", no_args_is_help=True)
+app.add_typer(harden_app, name="harden")
+AS = typer.Option(None, "--as", help="Your name for the audit trail (default: OS user).")
+
+
+def _actor(name: str | None) -> str:
+    import getpass
+    return name or getpass.getuser()
+
+
+def _plan_table(body: dict) -> Table:
+    t = Table("Asset", "Rule", "Severity", "Impact", "Change", "Observed")
+    for i in body["items"]:
+        t.add_row(i["asset_id"], i["rule_id"], i["severity"], i["impact"], i["line"], i["observed"])
+    return t
+
+
+@harden_app.command("plan")
+def harden_plan(scan: int = typer.Option(..., "--scan"), group: str | None = typer.Option(None),
+                asset: list[str] = typer.Option(None, "--asset"), rule: list[str] = typer.Option(None, "--rule"),
+                max_impact: str = typer.Option("low", help="low or medium"), min_severity: str = typer.Option("info"),
+                by: str | None = AS, db: Path = DB_OPTION):
+    """Create a hardening plan from a scan's failing findings that have an automated fix."""
+    store = Store(db)
+    try:
+        body, warns = hardening.build_plan(store, scan, group=group, assets=asset or None, rule_ids=rule or None,
+                                           max_impact=max_impact, min_severity=min_severity)
+        plan = hardening.create_plan(store, body, _actor(by))
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    for w in warns:
+        console.print(f"[yellow]{w}[/yellow]")
+    console.print(_plan_table(body))
+    console.print(f"[green]{plan['id']}[/green] created, hash [bold]{plan['hash'][:12]}[/bold]. Someone else must approve it: "
+                  f"infrashield harden approve {plan['id']}")
+
+
+@harden_app.command("show")
+def harden_show(plan_id: str, db: Path = DB_OPTION):
+    import json
+    p = Store(db).get_plan(plan_id)
+    if not p:
+        console.print("[red]unknown plan[/red]")
+        raise typer.Exit(2)
+    console.print(_plan_table(json.loads(p["body"])))
+    console.print(f"{p['id']} status {p['status']}, hash {p['hash'][:12]}, created by {p['created_by']}, approved by {p['approved_by'] or '-'}")
+
+
+@harden_app.command("approve")
+def harden_approve(plan_id: str, by: str | None = AS, db: Path = DB_OPTION):
+    """Approve a plan after reviewing it with `harden show`. The creator cannot approve their own plan."""
+    import os
+    try:
+        p = hardening.approve_plan(Store(db), plan_id, _actor(by), allow_self=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1")
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    console.print(f"[green]Approved {p['id']}[/green] (valid 24h). Hash to give the executor: [bold]{p['hash'][:12]}[/bold]")
+
+
+def _print_reports(reports):
+    t = Table("Asset", "Result", "Detail")
+    colour = {"verified": "green", "dry_run": "cyan", "skipped": "yellow", "not_attempted": "yellow"}
+    for r in reports:
+        t.add_row(r.asset_id, f"[{colour.get(r.status, 'red')}]{r.status}[/]", r.detail)
+        for i in r.items:
+            t.add_row("", f"  {i.status}", f"{i.rule_id}: {i.detail}")
+    console.print(t)
+
+
+@harden_app.command("apply")
+def harden_apply(plan_id: str, hash: str = typer.Option(..., "--hash", help="Plan hash (first 8+ chars) shown at approval"),
+                 window: str | None = typer.Option(None, help="Maintenance window, e.g. 22:00-06:00"),
+                 tz: str = typer.Option("UTC", envvar="INFRASHIELD_TZ", help="Window time zone, e.g. Asia/Kolkata"),
+                 force_window: bool = typer.Option(False, "--force-window"), reason: str = typer.Option(""),
+                 dry_run: bool = typer.Option(False, "--dry-run", help="Check each host and show what would change; changes nothing"),
+                 batch_size: int = typer.Option(3), canary: str | None = typer.Option(None, help="Asset id to change first"),
+                 by: str | None = AS, db: Path = DB_OPTION):
+    """Apply an approved plan: canary host first, then batches; roll back on any failure."""
+    store = Store(db)
+    try:
+        reports = asyncio.run(hardening.apply_plan(
+            store, plan_id, hardening.SSHExecutor(engine.load_rules()), actor=_actor(by), expect_hash=hash, window=window, tz=tz,
+            force_window=force_window, reason=reason, dry_run=dry_run, batch_size=batch_size, canary=canary))
+    except ValueError as e:
+        console.print(f"[red]Refused: {e}[/red]")
+        raise typer.Exit(2)
+    _print_reports(reports)
+    raise typer.Exit(1 if any(r.status in ("failed", "rolled_back") for r in reports) else 0)
+
+
+@harden_app.command("status")
+def harden_status(plan_id: str, db: Path = DB_OPTION):
+    store = Store(db)
+    t = Table("Time", "Asset", "Rule", "Status", "Job", "Detail")
+    for r in store.remediations(plan_id):
+        t.add_row(r["ts"], r["asset_id"], r["rule_id"], r["status"], r["job_id"], r["detail"])
+    console.print(t)
+
+
+@harden_app.command("rollback")
+def harden_rollback(plan_id: str, asset: str | None = typer.Option(None, "--asset"), by: str | None = AS, db: Path = DB_OPTION):
+    """Roll back applied changes (needs remediation access to be enabled again on the host)."""
+    store = Store(db)
+    try:
+        reports = asyncio.run(hardening.rollback_plan(store, plan_id, hardening.SSHExecutor(engine.load_rules()),
+                                                      actor=_actor(by), asset_id=asset))
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    _print_reports(reports)
+    raise typer.Exit(0 if all(r.status == "rolled_back" for r in reports) else 1)
 
 
 @app.command()

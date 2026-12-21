@@ -21,7 +21,7 @@ git clone git@github.com:rkumar00565/infrashield.git
 cd infrashield
 uv venv
 uv pip install -e ".[dev]"
-uv run pytest            # expect: 78 passed
+uv run pytest            # expect: 106 passed
 uv run infrashield --help
 ```
 
@@ -185,6 +185,32 @@ uv run infrashield compare --from 1 --to 2 [--json diff.json]
 ```
 Shows what is **new**, **resolved**, **persistent**, **unknown** and where **coverage was lost**. A finding is only "resolved" with proof: a PASS in the second scan, or (for Lynis/Trivy findings) the same tool demonstrably ran and no longer reports it. Errors, untested rules, missing tools and unreachable hosts are reported as *unknown*, never as fixed. Only hosts reachable in both scans are compared; the rest are listed as "not compared". Exit codes: `0` nothing new, `1` new failures, `2` comparison incomplete (unknown or lost coverage, nothing new). Findings are matched on asset + rule + component, so a package upgrade that changes a CVE's package version shows as unknown for the old entry. Scans made before this feature don't record which tools ran, so adapter findings from them compare as unknown.
 
+## 10. Hardening (opt-in, separate access)
+
+Assessment stays read-only. Fixing uses a **second account and key** (`infrashield-fix`) that exists only while you enable it.
+
+```bash
+# operator machine: second key, then onboarding script with remediation support
+ssh-keygen -t ed25519 -f .infrashield/keys/fix_ed25519 -N ""
+uv run infrashield onboard script --fix-pubkey .infrashield/keys/fix_ed25519.pub > onboard.sh
+# client server (as root), only when a change window is approved:
+sh onboard.sh enable-remediation        # later: sh onboard.sh disable-remediation
+```
+Set `fix_key_path` per asset in the inventory, then:
+
+```bash
+uv run infrashield harden plan --scan SCAN-001 --as alice [--group prod --max-impact medium]
+uv run infrashield harden show PLAN-001
+uv run infrashield harden approve PLAN-001 --as bob          # four-eyes: creator cannot approve
+uv run infrashield harden apply PLAN-001 --hash <hash> --window 22:00-06:00 --tz Asia/Kolkata --dry-run
+uv run infrashield harden apply PLAN-001 --hash <hash> --window 22:00-06:00 --tz Asia/Kolkata
+uv run infrashield harden status PLAN-001
+uv run infrashield harden rollback PLAN-001 [--asset web-prod-01]   # needs remediation re-enabled
+```
+How it works: 51 rules have a fix (27 sysctl, 12 sshd options, 12 file permissions; low impact by default, `--max-impact medium` adds rp_filter/ptrace/bpf/kexec). Fixes are typed actions run by one root-owned helper (`/usr/local/libexec/infrashield/apply`) with a baked-in exact-line allowlist, so the fix account can do nothing else (no Ansible: it would need broad sudo). Per host: re-check the finding, validate everything, back up, apply all-or-nothing, open fresh sessions for both accounts, re-assess, and roll back on any doubt. A canary host goes first alone, then batches; the first failure halts the rollout. Plans are hash-pinned, approved by a second person, valid 24h, and tied to the pinned host key.
+
+Limits: not auto-fixed: PermitRootLogin, PasswordAuthentication, forwarding, firewall, packages, accounts, Kubernetes, glob SSH host-key perms. Approval identity is the local OS user (audit, not strong authentication). The helper has been tested only in a sandbox with stubbed commands, never on a real Linux host.
+
 ## Typical first run, end to end
 
 ```bash
@@ -239,5 +265,5 @@ src/infrashield/
   store.py          SQLite              redact.py      secret redaction
   k8s.py            Kubernetes API collection, kubeconfig checks
   compare.py        scan comparison
-tests/              78 tests
+tests/              106 tests
 ```

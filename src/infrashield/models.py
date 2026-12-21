@@ -51,6 +51,8 @@ class Asset(BaseModel):
     key_path: str | None = None
     cert_path: str | None = None
     jump_host: str | None = None
+    fix_username: str = "infrashield-fix"   # separate, normally disabled, remediation account
+    fix_key_path: str | None = None
     environment: str = "unknown"
     groups: list[str] = Field(default_factory=list)
     roles: list[str] = Field(default_factory=list)

@@ -61,3 +61,25 @@ def test_k8s_rbac_is_valid_and_read_only():
     for r in role["rules"]:
         assert set(r["verbs"]) <= {"get", "list"}
         assert "secrets" not in r["resources"] and "pods/exec" not in r["resources"]
+
+
+FIXKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGUZ2yX+C2W1a5aRByg3YovY8MSw+n7mJZtHkuQxnz7A fix"
+
+
+def test_remediation_mode_is_opt_in_syntactically_valid_and_tightly_sudoed(tmp_path):
+    base = onboarding.render_script(KEY)
+    assert "enable-remediation" not in base and "apply" not in "".join(l for l in base.splitlines() if "NOPASSWD" in l)
+    s = onboarding.render_script(KEY, fix_pubkey=FIXKEY)
+    p = tmp_path / "o.sh"
+    p.write_text(s)
+    assert subprocess.run(["sh", "-n", str(p)]).returncode == 0
+    fix = [l for l in s.splitlines() if l.startswith("infrashield-fix ")]
+    assert fix == [f"infrashield-fix ALL=(root) NOPASSWD: /usr/local/libexec/infrashield/apply {a}" for a in ("check", "apply", "rollback")]
+    assert "revoke) revoke_all; disable_fix" in s and "disable-remediation) disable_fix" in s
+    # the key lines differ and the fix key is never the assessment key
+    with pytest.raises(ValueError, match="differ"):
+        onboarding.render_script(KEY, fix_pubkey=KEY)
+    with pytest.raises(ValueError):
+        onboarding.render_script(KEY, fix_pubkey=FIXKEY, fix_user="infrashield")
+    with pytest.raises(ValueError):
+        onboarding.render_script(KEY, fix_pubkey="command=\"rm\" " + FIXKEY)

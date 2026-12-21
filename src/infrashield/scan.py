@@ -17,17 +17,23 @@ class HostResult:
     findings: list[Finding] | None = None
 
 
+async def gather_facts(conn, rules) -> dict:
+    """Detect services first, then collect only what the applicable host rules need."""
+    facts = await collectors.collect(conn, ["roles"])
+    roles = engine.roles_from(facts)
+    active = [r for r in rules if engine.target_of(r) == "host" and engine.applicable(r, roles) is True]
+    wanted = [n for n in engine.needed_collectors(active) if n not in facts]
+    facts.update(await collectors.collect(conn, wanted))
+    return facts
+
+
 async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostResult:
     try:
         conn = await connectivity.connect(asset)
     except Exception as e:  # noqa: BLE001 - unreachable hosts are recorded, never marked compliant
         return HostResult(asset.id, False, f"{type(e).__name__}: {e}")
     try:
-        facts = await collectors.collect(conn, ["roles"])  # detect services first
-        roles = engine.roles_from(facts)
-        active = [r for r in rules if engine.target_of(r) == "host" and engine.applicable(r, roles) is True]
-        wanted = [n for n in engine.needed_collectors(active) if n not in facts]
-        facts.update(await collectors.collect(conn, wanted))
+        facts = await gather_facts(conn, rules)
         found = engine.evaluate(asset, facts, rules)
         for tool in tools:
             found += await adapters.run_adapter(conn, asset, tool)

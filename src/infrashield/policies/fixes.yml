@@ -1,0 +1,15 @@
+# Which rules have an automated, reversible fix, and how risky each is.
+# The fix itself (key/value, path/mode) is DERIVED from the rule's `expected` block, so a rule and its
+# fix can never disagree. The apply helper on clients only accepts exactly these derived actions.
+# impact: low    = safe, immediate, trivially reversible
+#         medium = can change behaviour (routing, debugging, tunnels): needs --max-impact medium
+# Deliberately NOT fixable automatically: PermitRootLogin, PasswordAuthentication, forwarding,
+# firewall rules, package updates, accounts, Kubernetes anything. Those stay manual.
+sysctl:
+  low: [NET-002, NET-003, NET-004, NET-006, NET-007, NET-008, NET-009, NET-020, NET-021, NET-022, NET-024, NET-025, NET-026,
+        KRN-001, KRN-002, KRN-003, KRN-004, KRN-007, KRN-008, KRN-009, KRN-010, KRN-014]
+  medium: [NET-005, NET-023, KRN-005, KRN-006, KRN-012]
+sshd:
+  low: [SSH-003, SSH-004, SSH-005, SSH-006, SSH-010, SSH-011, SSH-013, SSH-014, SSH-015, SSH-016, SSH-018, SSH-021]
+file:
+  low: [FIL-001, FIL-002, FIL-003, FIL-004, FIL-005, FIL-006, FIL-007, FIL-008, FIL-014, FIL-015, NGX-010, HAP-010]

@@ -723,7 +723,7 @@ def load_rules(path: str | None = None) -> list[Rule]:
     else:
         docs = [yaml.safe_load(f.read_text(encoding="utf-8"))
                 for f in resources.files("infrashield.policies").iterdir() if f.name.endswith(".yml")]
-    rules = [Rule(**r) for d in docs for r in d["rules"]]
+    rules = [Rule(**r) for d in docs if "rules" in d for r in d["rules"]]  # fixes.yml has no rules
     for r in rules:
         if r.check not in CHECKS:
             raise ValueError(f"rule {r.id} references unknown check '{r.check}'")

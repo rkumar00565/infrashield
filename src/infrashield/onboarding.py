@@ -49,8 +49,14 @@ def validate_pubkey(text: str) -> str:
     return line
 
 
-def render_script(pubkey: str, user: str = "infrashield", source_cidrs: str | None = None) -> str:
+def render_script(pubkey: str, user: str = "infrashield", source_cidrs: str | None = None,
+                  fix_pubkey: str | None = None, fix_user: str = "infrashield-fix") -> str:
     key = validate_pubkey(pubkey)
+    fix_key = validate_pubkey(fix_pubkey) if fix_pubkey else None
+    if fix_key and (not _USER_RE.match(fix_user) or fix_user == user):
+        raise ValueError("invalid or duplicate remediation username")
+    if fix_key and fix_key.split()[1] == key.split()[1]:
+        raise ValueError("the remediation key must differ from the assessment key")
     if not _USER_RE.match(user):
         raise ValueError("invalid username")
     if source_cidrs is not None and not _FROM_RE.match(source_cidrs):
@@ -60,7 +66,7 @@ def render_script(pubkey: str, user: str = "infrashield", source_cidrs: str | No
         opts = f'from="{source_cidrs}",{opts}'
     helpers = "\n".join(f"write_helper {name} <<'HELPER_EOF'\n{body}\nHELPER_EOF" for name, body in HELPERS.items())
     sudoers = "\n".join(f"{user} ALL=(root) NOPASSWD: {HELPER_DIR}/{n} \"\"" for n in HELPERS)
-    return f"""#!/bin/sh
+    script = f"""#!/bin/sh
 # InfraShield client onboarding. READ BEFORE RUNNING; run as root.
 #   sh onboard.sh install   create the assessment account and helpers
 #   sh onboard.sh revoke    remove access, helpers and sudo rights
@@ -142,6 +148,78 @@ case "$MODE" in
   *) echo "usage: sh $0 install|revoke" >&2; exit 2 ;;
 esac
 """
+    if fix_key:
+        script = script.replace('case "$MODE" in\n  install) install_all ;;\n  revoke) revoke_all ;;\n  *) echo "usage: sh $0 install|revoke"',
+                                _fix_block(fix_key, fix_user, opts) + 'case "$MODE" in\n  install) install_all ;;\n  revoke) revoke_all; disable_fix ;;\n'
+                                '  enable-remediation) enable_fix ;;\n  disable-remediation) disable_fix ;;\n'
+                                '  *) echo "usage: sh $0 install|revoke|enable-remediation|disable-remediation"', 1)
+        assert "enable_fix" in script
+        script = script.replace("# It never opens ports,", f"# Remediation (only if you run enable-remediation): see the block below; account '{fix_user}'.\n# It never opens ports,", 1)
+    return script
+
+
+def _fix_block(fix_key: str, fix_user: str, opts: str) -> str:
+    from . import hardening
+    from .applyhelper import render_apply_helper
+    helper = render_apply_helper(hardening.allowlist())
+    block = r'''
+# ---- Remediation account (OFF by default; enable only for an approved maintenance window) ----
+# enable-remediation : creates '@@FU@@' (key login only), installs the apply helper, allows sudo for
+#                      exactly: apply check | apply apply | apply rollback  (no other command).
+#                      The helper only runs allowlisted, reversible actions and rolls itself back on failure.
+# disable-remediation: removes that access again. Backups stay in /var/lib/infrashield for rollback.
+FIX_USER='@@FU@@'
+FIX_KEY_LINE='@@FK@@'
+FIX_SUDOERS="/etc/sudoers.d/infrashield-fix"
+STATE_DIR='/var/lib/infrashield'
+
+enable_fix() {
+  if ! id "$FIX_USER" >/dev/null 2>&1; then
+    if command -v useradd >/dev/null 2>&1; then
+      useradd --create-home --shell /bin/bash "$FIX_USER"
+    else
+      adduser -D -s /bin/sh "$FIX_USER"
+    fi
+  fi
+  passwd -l "$FIX_USER" >/dev/null 2>&1 || usermod -L "$FIX_USER" 2>/dev/null || true
+  FHOME="$(getent passwd "$FIX_USER" | cut -d: -f6)"
+  install -d -m 0700 -o "$FIX_USER" -g "$(id -gn "$FIX_USER")" "$FHOME/.ssh"
+  printf '%s\n' "$FIX_KEY_LINE" > "$FHOME/.ssh/authorized_keys"
+  chown "$FIX_USER:$(id -gn "$FIX_USER")" "$FHOME/.ssh/authorized_keys"
+  chmod 0600 "$FHOME/.ssh/authorized_keys"
+  install -d -m 0755 -o root -g root "$HELPER_DIR"
+  cat > "$HELPER_DIR/apply" <<'APPLY_EOF'
+@@HELPER@@
+APPLY_EOF
+  chown root:root "$HELPER_DIR/apply"; chmod 0755 "$HELPER_DIR/apply"
+  install -d -m 0700 -o root -g root "$STATE_DIR"
+  TMP="$(mktemp)"
+  cat > "$TMP" <<'FIXSUDOERS'
+# Managed by InfraShield. Remediation helper only, fixed arguments.
+@@FU@@ ALL=(root) NOPASSWD: /usr/local/libexec/infrashield/apply check
+@@FU@@ ALL=(root) NOPASSWD: /usr/local/libexec/infrashield/apply apply
+@@FU@@ ALL=(root) NOPASSWD: /usr/local/libexec/infrashield/apply rollback
+FIXSUDOERS
+  if visudo -cf "$TMP" >/dev/null; then
+    install -m 0440 -o root -g root "$TMP" "$FIX_SUDOERS"; rm -f "$TMP"
+  else
+    rm -f "$TMP"; echo "sudoers validation failed; remediation not enabled." >&2; exit 1
+  fi
+  echo "Remediation ENABLED for '$FIX_USER'. Run 'disable-remediation' when the maintenance window ends."
+}
+
+disable_fix() {
+  rm -f "$FIX_SUDOERS"
+  if id "$FIX_USER" >/dev/null 2>&1; then
+    FHOME="$(getent passwd "$FIX_USER" | cut -d: -f6)"
+    rm -f "$FHOME/.ssh/authorized_keys"
+    passwd -l "$FIX_USER" >/dev/null 2>&1 || usermod -L "$FIX_USER" 2>/dev/null || true
+  fi
+  echo "Remediation DISABLED. Backups remain in $STATE_DIR (re-enable to roll back)."
+}
+
+'''
+    return (block.replace("@@FU@@", fix_user).replace("@@FK@@", f"{opts} {fix_key}").replace("@@HELPER@@", helper.rstrip("\n")))
 
 
 def _indent(text: str, n: int = 2) -> str:
