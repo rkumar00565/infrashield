@@ -151,7 +151,7 @@ uv run infrashield rules                             # list all 101 rules
 ```bash
 uv run infrashield report --scan 1 --out report.html
 ```
-One self-contained HTML file (works offline, dark-mode aware): executive summary, coverage, severity bars, priority findings, unreachable hosts, per-host details with redacted evidence, and scope/limitations. All scanner data is HTML-escaped. Not yet available: PDF, CSV, SARIF, scan-to-scan comparison.
+One self-contained HTML file (works offline, dark-mode aware): executive summary, coverage, severity bars, priority findings, unreachable hosts, per-host details with redacted evidence, and scope/limitations. All scanner data is HTML-escaped. Not yet available: PDF, CSV, SARIF.
 
 ## 9. Compare two scans
 
