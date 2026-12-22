@@ -68,6 +68,17 @@ Screenshots use demo data (fake hosts `web1` and `k1`), not a real environment.
 **Host page**: services and open ports; offers to add the cluster when the host is a Kubernetes master.
 ![Host](docs/screenshots/host.png)
 
+### Open the UI by the server's IP address
+
+By default the UI only listens on the machine it runs on (`127.0.0.1`). To open it from another computer using the server's IP:
+
+```bash
+infrashield ui add-user YOURNAME          # once, prints your login token
+infrashield ui serve --host 0.0.0.0 --tls-self-signed
+```
+
+It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. Without TLS the UI shows a warning, because tokens would travel unencrypted. Pages are refused if the address in the browser is not one of the server's own addresses (add others with `--allow-host NAME`).
+
 ## Where things run
 
 | Machine | What runs there |

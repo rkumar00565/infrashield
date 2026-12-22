@@ -380,11 +380,17 @@ def ui_remove_user(name: str, db: Path = DB_OPTION):
 
 
 @ui_app.command("serve")
-def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. Keep 127.0.0.1 and use an SSH tunnel, or put TLS in front."),
-             port: int = typer.Option(8800), allow_host: list[str] = typer.Option([], "--allow-host", help="Extra Host header names to accept (when not on localhost)"),
+def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1 = this machine only; 0.0.0.0 = reachable by the server's IP (use with --tls-self-signed or a TLS cert)."),
+             port: int = typer.Option(8800), allow_host: list[str] = typer.Option([], "--allow-host", help="Extra names/IPs people will type in the browser. Detected automatically for 0.0.0.0."),
+             tls_cert: Path = typer.Option(None, "--tls-cert", help="TLS certificate (PEM) to serve https directly."),
+             tls_key: Path = typer.Option(None, "--tls-key", help="TLS private key (PEM)."),
+             tls_self_signed: bool = typer.Option(False, "--tls-self-signed", help="Create (once) and use a self-signed certificate for the allowed names/IPs. Browsers warn once."),
              db: Path = DB_OPTION):
     """Start the web UI."""
+    import ipaddress
     import os
+    import socket
+    import subprocess
 
     import uvicorn
 
@@ -392,11 +398,66 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. Keep 127.
     if not ui_mod.list_users(Store(db)):
         console.print("[red]No UI users yet. Create one: infrashield ui add-user NAME[/red]")
         raise typer.Exit(2)
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        console.print("[yellow]Warning: the UI has no TLS of its own. Do not expose it without a TLS reverse proxy or VPN.[/yellow]")
-    application = ui_mod.create_app(db, allow_host, allow_self_approve=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1")
-    console.print(f"InfraShield UI on http://{host}:{port}")
-    uvicorn.run(application, host=host, port=port, log_level="warning")
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    names = list(allow_host)
+    if not loopback:
+        if host == "0.0.0.0":
+            try:
+                names += [ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+            except OSError:
+                pass
+            names += [ip for ip in _local_ips()]
+        else:
+            names.append(host)
+    names = sorted({n for n in names if n and n != "0.0.0.0"})
+    ssl_args: dict = {}
+    if tls_self_signed and not tls_cert:
+        d = Path(db).resolve().parent / "tls"
+        d.mkdir(parents=True, exist_ok=True)
+        tls_cert, tls_key = d / "ui.crt", d / "ui.key"
+        if not tls_cert.exists():
+            sans = ",".join(("IP:" if _is_ip(n) else "DNS:") + n for n in names + ["localhost"])
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                            "-days", "825", "-subj", "/CN=infrashield", "-addext", f"subjectAltName={sans}",
+                            "-keyout", str(tls_key), "-out", str(tls_cert)], check=True, capture_output=True)
+            os.chmod(tls_key, 0o600)
+            console.print(f"Created a self-signed certificate in {d} (delete it to regenerate after the IP changes).")
+    if tls_cert:
+        if not tls_key:
+            console.print("[red]--tls-cert needs --tls-key[/red]")
+            raise typer.Exit(2)
+        ssl_args = {"ssl_certfile": str(tls_cert), "ssl_keyfile": str(tls_key)}
+    if not loopback and not ssl_args:
+        console.print("[yellow]Warning: no TLS. Tokens and pages travel unencrypted. Add --tls-self-signed, or use a TLS reverse proxy / VPN.[/yellow]")
+    application = ui_mod.create_app(db, names, allow_self_approve=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1",
+                                    secure_cookies=bool(ssl_args))
+    scheme = "https" if ssl_args else "http"
+    shown = names if host == "0.0.0.0" and names else [host]
+    for n in shown:
+        console.print(f"InfraShield UI on {scheme}://{n}:{port}")
+    uvicorn.run(application, host=host, port=port, log_level="warning", **ssl_args)
+
+
+def _is_ip(s: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(s)
+        return True
+    except ValueError:
+        return False
+
+
+def _local_ips() -> list[str]:
+    """Best-effort addresses of this machine (no traffic is sent)."""
+    import socket
+    out = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            out.append(s.getsockname()[0])
+    except OSError:
+        pass
+    return out
 
 
 harden_app = typer.Typer(help="Plan, approve and apply reviewed hardening fixes.", no_args_is_help=True)

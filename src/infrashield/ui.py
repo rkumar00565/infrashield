@@ -170,7 +170,7 @@ class Throttle:
 
 
 # ---------------------------------------------------------------- app
-def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False) -> FastAPI:
+def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False, secure_cookies: bool = False) -> FastAPI:
     db_path = Path(db_path)
     state = db_path.parent
     keydir, kubedir = state / "keys", state / "kubeconfigs"
@@ -184,7 +184,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="infrashield", same_site="strict",
-                       https_only=False, max_age=8 * 3600)
+                       https_only=secure_cookies, max_age=8 * 3600)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver", *(allowed_hosts or [])])
     jobs, throttle = Jobs(), Throttle()
 
