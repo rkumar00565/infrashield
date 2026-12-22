@@ -32,7 +32,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
+from . import adapters, compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
 from . import report as reporting, schedule as schedule_mod
 from .models import Asset, Cluster, Status
 from .store import Store
@@ -792,6 +792,59 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         rows = [r for r in rows if r["kind"] == "cluster"]
         return page(request, "clusters_manage.html", rows=rows, sev_order=SEV)
 
+    def latest_with(s: Store, asset_id: str, pred, depth: int = 40):
+        """(scan id, that asset's findings) from the newest scan whose findings for the asset satisfy pred."""
+        for sc in s.list_scans()[:depth]:
+            if not any(h["asset_id"] == asset_id and h["reachable"] for h in s.scan_hosts(sc["id"])):
+                continue
+            fs = [f for f in s.findings(sc["id"]) if f.asset_id == asset_id]
+            if any(pred(f) for f in fs):
+                return sc["id"], fs
+        return None
+
+    def cluster_nodes(s: Store, inv: dict | None) -> list[Asset]:
+        """Hosts in the inventory that are this cluster's nodes (matched by node IP or name)."""
+        if not inv:
+            return []
+        ips = {n["ip"] for n in inv.get("nodes", []) if n.get("ip")}
+        names = {n["name"] for n in inv.get("nodes", [])}
+        return [a for a in s.list_assets() if a.host in ips or a.id in names or a.name in names]
+
+    def image_summary(s: Store, row: dict) -> dict:
+        """Container-image vulnerabilities for a cluster, from the latest image scan of each of its node hosts."""
+        inv = s.get_inventory(row["scan"]["scan"], row["id"]) if row.get("scan") else None
+        nodes = cluster_nodes(s, inv)
+        skips = s.skips()
+        images: dict[str, dict] = {}
+        scanned_at = []
+        for a in nodes:
+            hit = latest_with(s, a.id, lambda f: f.tool == "trivy-image")
+            if not hit:
+                continue
+            scanned_at.append((a.id, hit[0]))
+            for f in hit[1]:
+                if f.tool != "trivy-image":
+                    continue
+                ref = f.component.split(" | ", 1)[0]
+                d = images.setdefault(adapters.norm_image(ref), {"ref": ref, "node": a.id, "sev": {k: 0 for k in SEV},
+                                                                 "vulns": [], "failed": False, "hidden": 0})
+                if f.rule_id == "IMAGE-SCAN-FAILED":
+                    d["failed"] = True
+                elif f.status == Status.FAIL:
+                    if (f.asset_id, f.rule_id, f.component) in skips:
+                        d["hidden"] += 1
+                        d["vulns"].append(f)
+                        continue
+                    d["sev"][f.severity.value] += 1
+                    d["vulns"].append(f)
+        for d in images.values():
+            d["vulns"].sort(key=lambda f: (SEV.index(f.severity.value), f.rule_id))
+            d["total"] = sum(d["sev"].values())
+            d["worst"] = next((k for k in SEV if d["sev"][k]), None)
+        totals = {k: sum(d["sev"][k] for d in images.values()) for k in SEV}
+        return {"nodes": nodes, "images": images, "scanned_at": scanned_at, "totals": totals,
+                "total": sum(totals.values()), "scanned": bool(scanned_at)}
+
     @app.get("/clusters/{cid}")
     def cluster_detail(request: Request, cid: str, user: str = Depends(viewer)):
         s = store()
@@ -803,8 +856,54 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             fl = sorted((f for f in s.findings(row["scan"]["scan"]) if f.asset_id == cid and f.status == Status.FAIL),
                         key=lambda f: (SEV.index(f.severity.value), f.rule_id))
         inv = s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None
-        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, inv=inv, skips=s.skips(), sev_order=SEV, has_key=bool(c.fix_kubeconfig),
+        img = image_summary(s, row) if row and row["scan"] else None
+        if inv and img:
+            for p in inv["pods"]:
+                p["img"] = [img["images"].get(adapters.norm_image(i)) for i in p["images"]]
+            for i in inv["images"]:
+                i["key"] = adapters.norm_image(i["image"])
+                i["vuln"] = img["images"].get(i["key"])
+        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, inv=inv, img=img, skips=s.skips(), sev_order=SEV, has_key=bool(c.fix_kubeconfig),
                     requests=s.k8s_requests(cid, 5), changes=s.k8s_changes(cid, 5))
+
+    @app.get("/clusters/{cid}/images")
+    def cluster_images(request: Request, cid: str, user: str = Depends(viewer), skipped: int = 0, sev: str = ""):
+        s = store()
+        c = get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        img = image_summary(s, row) if row and row["scan"] else None
+        if sev and sev not in SEV:
+            raise HTTPException(400, "bad severity")
+        items = sorted((img or {"images": {}})["images"].items(), key=lambda kv: [-kv[1]["sev"][k] for k in SEV])
+        if sev:
+            items = [(k, d) for k, d in items if d["sev"][sev] or (skipped and any(f.severity.value == sev for f in d["vulns"]))]
+        return page(request, "cluster_images.html", c=c, img=img, items=items, skips=s.skips(), show_skipped=skipped,
+                    sev_filter=sev, sev_order=SEV)
+
+    @app.post("/clusters/{cid}/scan-images")
+    def cluster_scan_images(request: Request, cid: str, user: str = Depends(admin)):
+        s = store()
+        get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        inv = s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None
+        nodes = cluster_nodes(s, inv)
+        if not nodes:
+            flash(request, "No node of this cluster is added as a host yet. Add the node servers as hosts "
+                           "(the one-command setup does it), scan the cluster once, then try again.", "err")
+            return go(f"/clusters/{cid}")
+        ids = ",".join(a.id for a in nodes)
+
+        def work(log):
+            st = Store(db_path)
+            log.line(f"Scanning container images on {len(nodes)} node(s): {ids}. Read-only; images are read from "
+                     "the node's containerd, or from their registry if the node no longer holds the layers.")
+            sid, down = schedule_mod.execute_scan(st, None, "production-safe", "trivy-images", ids, on_event=log)
+            st.audit(user, "scan.images", f"scan {sid} {cid}")
+            log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))
+            return f"/clusters/{cid}/images"
+        return go(f"/jobs/{jobs.start(f'Scan container images of {cid}', user, work, back=f'/clusters/{cid}')}")
 
     # ------------------------------------------------ kubernetes fixes
     app.state.k8s_ops = lambda c: k8sfix.KubeOps(c.fix_kubeconfig, c.context)          # tests replace these
@@ -1073,9 +1172,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 out.append({"r": r, "inv": None, "vulns": [], "hidden": 0, "scanned": False})
                 continue
             sid = r["scan"]["scan"]
-            fs = [f for f in s.findings(sid) if f.asset_id == r["id"] and f.tool.startswith("trivy")]
-            scanned = any(f.status == Status.FAIL for f in fs) or any(f.tool.startswith("trivy") and f.rule_id != "TRIVY-AVAILABLE"
-                                                                    for f in fs)
+            hit = latest_with(s, r["id"], lambda f: f.tool == "trivy") if r["kind"] == "host" else None
+            fs = hit[1] if hit else []
+            scanned = any(f.rule_id != "TRIVY-AVAILABLE" for f in fs)
+            img = image_summary(s, r) if r["kind"] == "cluster" else None
             gap = next((f for f in fs if f.rule_id == "TRIVY-AVAILABLE"), None)
             vulns = [f for f in fs if f.status == Status.FAIL]
             vulns.sort(key=lambda f: (SEV.index(f.severity.value), f.component, f.rule_id))
@@ -1083,7 +1183,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             if not skipped:
                 vulns = [f for f in vulns if (f.asset_id, f.rule_id, f.component) not in skips]
             out.append({"r": r, "inv": s.get_inventory(sid, r["id"]), "vulns": vulns[:300], "more": max(0, len(vulns) - 300),
-                        "hidden": hidden, "scanned": scanned and gap is None, "gap": gap.actual if gap else "", "sid": sid})
+                        "hidden": hidden, "scanned": scanned and gap is None, "gap": gap.actual if gap else "", "sid": sid,
+                        "img": img})
         return page(request, "apps.html", items=out, skips=skips, show_skipped=skipped)
 
     @app.get("/scans/{sid}/report.html")

@@ -40,6 +40,8 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
         inv = appinv.host_inventory(facts)
         for tool in tools:
             found += await adapters.run_adapter(conn, asset, tool)
+        if "trivy" in tools and inv.get("k8s_node"):          # a Kubernetes node: also scan its container images
+            found += await adapters.run_adapter(conn, asset, "trivy-images")
         return HostResult(asset.id, True, findings=found, inventory=inv)
     finally:
         conn.close()

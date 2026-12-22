@@ -376,7 +376,9 @@ Application vulnerability scanning needs **Trivy** on the server. The one-comman
 - In the web UI: tick the box on the **One-command setup** page and the script has it built in.
 - Already onboarded? Run `sudo INFRASHIELD_TOOLS=trivy sh infrashield-onboard.sh install-tools`.
 
-It is installed from Trivy's official signed package repository (dnf/yum or apt) and needs internet on that server. Nothing is installed unless you opt in. For Kubernetes, the scanner runs on the control-plane node, so it covers that node's software; scanning container images inside the cluster is not built yet. Then use **Scan with applications** on the Applications page.
+It is installed from Trivy's official signed package repository (dnf/yum or apt) and needs internet on that server. Nothing is installed unless you opt in. Then use **Scan with applications** on the Applications page.
+
+**Container images in Kubernetes.** On a cluster page, press **Scan container images**. InfraShield connects to each of the cluster's nodes that is added as a host (matched by node IP or name) and runs the fixed `run-trivy-images` helper there. The helper lists the node's images with `crictl` and scans each one from the node's containerd, so no registry credentials are needed. If containerd no longer holds an image's layers, it reads that image from its public registry. Results show per image (with CVEs, filter and skip) and per pod. Nodes onboarded before this feature need the onboarding script re-run to get the new helper.
 
 ## Typical first run, end to end
 

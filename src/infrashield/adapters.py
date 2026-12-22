@@ -15,7 +15,8 @@ from .redact import redact
 
 LYNIS_CMD = "sudo -n /usr/local/libexec/infrashield/run-lynis 2>/dev/null"
 TRIVY_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy"
-ADAPTER_TIMEOUT = {"lynis": 600, "trivy": 900}
+TRIVY_IMAGES_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy-images"
+ADAPTER_TIMEOUT = {"lynis": 600, "trivy": 900, "trivy-images": 2400}
 ADAPTER_MAX_OUTPUT = 60_000_000
 
 _TRIVY_SEV = {"CRITICAL": Severity.CRITICAL, "HIGH": Severity.HIGH, "MEDIUM": Severity.MEDIUM,
@@ -91,6 +92,58 @@ def parse_trivy_lines(text: str, asset: Asset) -> list[Finding]:
     return out
 
 
+def norm_image(ref: str) -> str:
+    """Comparable image name: 'docker.io/library/nginx' and 'nginx:latest' are the same image."""
+    ref = ref.strip()
+    if "@" in ref:
+        ref = ref.split("@", 1)[0]
+    for pre in ("docker.io/library/", "docker.io/", "index.docker.io/library/", "index.docker.io/"):
+        if ref.startswith(pre):
+            ref = ref[len(pre):]
+            break
+    if ref.startswith("library/"):
+        ref = ref[len("library/"):]
+    last = ref.rsplit("/", 1)[-1]
+    return ref if ":" in last else ref + ":latest"
+
+
+def parse_trivy_images(text: str, asset: Asset) -> list[Finding]:
+    """Output of run-trivy-images: IMAGE <ref> lines, each followed by that image's TRIVY lines.
+
+    One finding per (image, CVE, package, version); component is 'image | package version' so a skip is per image.
+    Every scanned image also gets a PASS marker so the UI knows it was covered; IMAGEFAIL becomes a coverage gap.
+    """
+    out: list[Finding] = []
+    image, seen = "", set()
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "IMAGE" and len(parts) >= 2:
+            image = parts[1].strip()
+            out.append(Finding(asset_id=asset.id, rule_id="IMAGE-SCANNED", status=Status.PASS, severity=Severity.INFO,
+                               title="Container image scanned", component=image, tool="trivy-image"))
+        elif parts[0] == "IMAGEFAIL" and len(parts) >= 2:
+            if out and out[-1].rule_id == "IMAGE-SCANNED" and out[-1].component == parts[1].strip():
+                out.pop()
+            out.append(Finding(asset_id=asset.id, rule_id="IMAGE-SCAN-FAILED", status=Status.NOT_TESTED, severity=Severity.INFO,
+                               title="Container image could not be scanned", component=parts[1].strip(),
+                               actual="layers not on the node and not readable from the registry", tool="trivy-image"))
+        elif parts[0] == "TRIVY" and len(parts) >= 9 and image:
+            _, vid, pkg, ver, fixed, sev, target, url, title = parts[:9]
+            key = (image, vid, pkg, ver)
+            if key in seen or not vid:
+                continue
+            seen.add(key)
+            out.append(Finding(
+                asset_id=asset.id, rule_id=vid, status=Status.FAIL, severity=_TRIVY_SEV.get(sev.upper(), Severity.INFO),
+                title=(title or vid)[:200], component=f"{image} | {pkg} {ver}".strip(),
+                actual=(f"fixed in {fixed}" if fixed else "no fix available yet") + f" · {target}"[:200],
+                expected="rebuild the image on a patched base / dependency", evidence=redact(url), tool="trivy-image",
+            ))
+    if not out and text.strip():
+        raise ValueError("unrecognised output from run-trivy-images")
+    return out
+
+
 def parse_trivy(text: str, asset: Asset) -> list[Finding]:
     """Compact helper output, or a full JSON report from an older helper."""
     return parse_trivy_json(text, asset) if text.lstrip().startswith("{") else parse_trivy_lines(text, asset)
@@ -128,10 +181,12 @@ async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
     if tool not in ADAPTERS:
         raise ValueError(f"unknown tool '{tool}'")
     try:
-        if not await _available(conn, tool):
+        if not await _available(conn, "trivy" if tool == "trivy-images" else tool):
             return [_gap(asset, tool, "not installed on host")]
         cmd, parser = ADAPTERS[tool]
         r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT)
+        if tool == "trivy-images" and r.exit_status == 0 and not r.stdout.strip():
+            return [_gap(asset, tool, "no container images found on this node")]
         if tool == "trivy" and r.exit_status == 0 and not r.stdout.strip():
             return [Finding(asset_id=asset.id, rule_id="TRIVY-SCAN", status=Status.PASS, severity=Severity.INFO,
                             title="Application vulnerability scan", component="trivy",
@@ -146,4 +201,5 @@ async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
         return [_gap(asset, tool, f"{type(e).__name__}: {e}")]
 
 
-ADAPTERS = {"lynis": (LYNIS_CMD, parse_lynis_report), "trivy": (TRIVY_CMD, parse_trivy)}
+ADAPTERS = {"lynis": (LYNIS_CMD, parse_lynis_report), "trivy": (TRIVY_CMD, parse_trivy),
+            "trivy-images": (TRIVY_IMAGES_CMD, parse_trivy_images)}

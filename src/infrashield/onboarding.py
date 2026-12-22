@@ -53,6 +53,32 @@ HELPERS = {
         "elif command -v dnf >/dev/null 2>&1; then dnf -q updateinfo list security </dev/null 2>/dev/null | grep -c '/Sec\\.' || true\n"
         "else exit 1; fi"
     ),
+    # Container images on a Kubernetes node, read straight from the node's containerd (no registry pulls, no
+    # credentials). Takes no input: the image list comes from the node's own crictl. One IMAGE line per image,
+    # then that image's TRIVY lines; IMAGEFAIL if one image could not be scanned.
+    "run-trivy-images": (
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/lib/rancher/rke2/bin\n"
+        "SOCK=''\n"
+        "for s in /run/k3s/containerd/containerd.sock /run/containerd/containerd.sock; do\n"
+        "  if [ -S \"$s\" ]; then SOCK=$s; break; fi\n"
+        "done\n"
+        "if [ -z \"$SOCK\" ]; then echo 'no containerd socket on this node' >&2; exit 3; fi\n"
+        "command -v crictl >/dev/null 2>&1 || { echo 'crictl not found on this node' >&2; exit 3; }\n"
+        "export CONTAINERD_ADDRESS=\"$SOCK\" CONTAINERD_NAMESPACE=k8s.io\n"
+        "trivy image --download-db-only --db-repository " + TRIVY_DB_REPOS + " >/dev/null 2>&1 || true\n"
+        "crictl --runtime-endpoint \"unix://$SOCK\" images 2>/dev/null | awk 'NR>1 && $2!=\"<none>\" {print $1\":\"$2}' | sort -u |\n"
+        "while read -r img; do\n"
+        "  printf 'IMAGE\\t%s\\n' \"$img\"\n"
+        "  # local layers first; if containerd no longer holds them, read the image from its (public) registry\n"
+        "  for src in containerd remote; do\n"
+        "    if trivy image --image-src $src --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-db-update "
+        "--java-db-repository " + TRIVY_JAVA_DB_REPOS + " --format template --template '" + TRIVY_TEMPLATE + "' \"$img\" </dev/null 2>/dev/null; then\n"
+        "      continue 2\n"
+        "    fi\n"
+        "  done\n"
+        "  printf 'IMAGEFAIL\\t%s\\n' \"$img\"\n"
+        "done"
+    ),
     # Compact output: one tab-separated line per vulnerability (a full JSON report of a busy server is tens of MB).
     "run-trivy": ("out=$(mktemp); trap 'rm -f \"$out\"' EXIT\n"
                   "# files on a live server can vanish while Trivy walks the disk: retry a few times\n"

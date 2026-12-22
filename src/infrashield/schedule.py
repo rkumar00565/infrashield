@@ -110,7 +110,8 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
     """Run a scan like `infrashield scan`; returns (scan_id, count of unreachable hosts/clusters)."""
     assets, clusters = store.list_assets(group), store.list_clusters(group)
     if only:
-        assets, clusters = [a for a in assets if a.id == only], [c for c in clusters if c.id == only]
+        ids = {x.strip() for x in only.split(",") if x.strip()}
+        assets, clusters = [a for a in assets if a.id in ids], [c for c in clusters if c.id in ids]
     if not assets and not clusters:
         raise ValueError("no assets or clusters match this schedule")
     tool_list = tuple(t.strip() for t in tools.split(",") if t.strip())

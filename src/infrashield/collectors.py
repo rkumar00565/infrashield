@@ -65,7 +65,7 @@ COLLECTORS: dict[str, str] = {
         "$(dpkg -S $(command -v $b) 2>/dev/null | head -1)\"; done; true"
     ),
     "k8s_master": (
-        "for u in k3s rke2-server kubelet; do systemctl is-active $u 2>/dev/null | sed \"s/^/$u /\"; done; "
+        "for u in k3s k3s-agent rke2-server rke2-agent kubelet; do systemctl is-active $u 2>/dev/null | sed \"s/^/$u /\"; done; "
         "[ -f /etc/kubernetes/manifests/kube-apiserver.yaml ] && echo kubeadm-apiserver; "
         "[ -f /etc/rancher/rke2/rke2.yaml ] && echo rke2-kubeconfig; [ -f /etc/rancher/k3s/k3s.yaml ] && echo k3s-kubeconfig; true"
     ),

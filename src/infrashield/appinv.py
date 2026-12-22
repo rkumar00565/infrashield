@@ -30,6 +30,13 @@ def k8s_master_kind(facts) -> str:
     return ""
 
 
+def is_k8s_node(facts) -> bool:
+    """Any Kubernetes node (control plane or worker): its kubelet/agent service is running."""
+    f = facts.get("k8s_master")
+    lines = {ln.strip() for ln in (f.stdout if f and f.stdout else "").splitlines()}
+    return bool(lines & {"k3s active", "k3s-agent active", "rke2-server active", "rke2-agent active", "kubelet active"})
+
+
 def host_inventory(facts) -> dict:
     def text(n: str) -> str:
         f = facts.get(n)
@@ -50,7 +57,7 @@ def host_inventory(facts) -> dict:
         if bits:
             versions.append({"binary": bits[0], "package": bits[1].strip() if len(bits) > 1 else ""})
     return {"kind": "host", "services": services, "ports": ports[:200], "binaries": versions,
-            "k8s_master": k8s_master_kind(facts)}
+            "k8s_master": k8s_master_kind(facts), "k8s_node": is_k8s_node(facts)}
 
 
 def _items(facts, name: str) -> list[dict]:
