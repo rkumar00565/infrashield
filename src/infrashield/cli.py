@@ -385,6 +385,7 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1
              tls_cert: Path = typer.Option(None, "--tls-cert", help="TLS certificate (PEM) to serve https directly."),
              tls_key: Path = typer.Option(None, "--tls-key", help="TLS private key (PEM)."),
              tls_self_signed: bool = typer.Option(False, "--tls-self-signed", help="Create (once) and use a self-signed certificate for the allowed names/IPs. Browsers warn once."),
+             log_level: str = typer.Option("info", "--log-level", help="debug, info (shows every request), warning or error."),
              db: Path = DB_OPTION):
     """Start the web UI."""
     import ipaddress
@@ -435,7 +436,8 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1
     shown = names if host == "0.0.0.0" and names else [host]
     for n in shown:
         console.print(f"InfraShield UI on {scheme}://{n}:{port}")
-    uvicorn.run(application, host=host, port=port, log_level="warning", **ssl_args)
+    console.print(f"Logging at '{log_level}'. Open exactly one of the addresses above ({scheme.upper()} - not {'http' if ssl_args else 'https'}).")
+    uvicorn.run(application, host=host, port=port, log_level=log_level.lower(), **ssl_args)
 
 
 def _is_ip(s: str) -> bool:

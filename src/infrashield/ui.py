@@ -15,6 +15,7 @@ Security model (internal tool):
 from __future__ import annotations
 
 import ipaddress
+import logging
 import asyncio
 import hashlib
 import hmac
@@ -173,7 +174,20 @@ class Throttle:
 # ---------------------------------------------------------------- app
 
 
-class IPOrTrustedHost(TrustedHostMiddleware):
+class LoggedTrustedHost(TrustedHostMiddleware):
+    """TrustedHost that says in the log why a request was refused (the usual 'port open but page will not load')."""
+
+    async def __call__(self, scope, receive, send):
+        async def watch(msg):
+            if msg["type"] == "http.response.start" and msg["status"] == 400 and scope["type"] == "http":
+                host = dict(scope["headers"]).get(b"host", b"").decode("latin1")
+                logging.getLogger("uvicorn.error").warning(
+                    "Refused request with Host '%s' (not an allowed address). Restart with --allow-host %s", host, host.rsplit(":", 1)[0])
+            await send(msg)
+        await super().__call__(scope, receive, watch)
+
+
+class IPOrTrustedHost(LoggedTrustedHost):
     """TrustedHost that also accepts any IP-literal Host header."""
 
     async def __call__(self, scope, receive, send):
@@ -209,7 +223,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     names = ["localhost", "127.0.0.1", "[::1]", "testserver", *(allowed_hosts or [])]
     # any_ip: reached by an IP the machine may not see on itself (public/NAT cloud address). IP literals cannot be
     # DNS-rebinding victims, so they are accepted; host names still need --allow-host.
-    app.add_middleware(IPOrTrustedHost if any_ip else TrustedHostMiddleware, allowed_hosts=names)
+    app.add_middleware(IPOrTrustedHost if any_ip else LoggedTrustedHost, allowed_hosts=names)
     jobs, throttle = Jobs(), Throttle()
 
     @app.middleware("http")

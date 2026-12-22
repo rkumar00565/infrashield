@@ -77,7 +77,7 @@ infrashield ui add-user YOURNAME          # once, prints your login token
 infrashield ui serve --host 0.0.0.0 --tls-self-signed
 ```
 
-It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. Without TLS the UI shows a warning, because tokens would travel unencrypted. Any IP address works (including a public IP your cloud provider maps to the server); a host name must be added with `--allow-host NAME`.
+It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. If the port connects but no page appears, read the console: `ui serve` now logs every request (`--log-level info`, the default; `debug` for more) and says why a request was refused. `Invalid HTTP request received` means the browser used `https://` against a plain-HTTP UI, or the reverse. `Refused request with Host ...` means you must add `--allow-host`. Without TLS the UI shows a warning, because tokens would travel unencrypted. Any IP address works (including a public IP your cloud provider maps to the server); a host name must be added with `--allow-host NAME`.
 
 ## Where things run
 
