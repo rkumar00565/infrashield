@@ -317,12 +317,8 @@ Add `--html compare.html` for a standalone, shareable comparison page (summary c
 
 **Approving**
 - **Who approves.** By default an admin can approve their own fixes. Start the UI with `infrashield ui serve --four-eyes` (or set `INFRASHIELD_FOUR_EYES=1`) to require a second admin. The pages and the startup message say which mode is on.
-- **Action needed.** The **Fixes** page and the **Overview** list every server plan and Kubernetes request that is waiting:
-  - *Waiting for your approval*;
-  - *Waiting for another admin*;
-  - *Approved: ready to apply*.
-
-  The side menu shows a count, for example **Fixes (2)**. Viewers do not see this list.
+- **No approvals by default.** Admins never see approval requests: fixes are applied with **Fix now**. Fixes saved for later are listed on **Fixes** and the **Overview** as *Fixes not applied yet*, each with an **Open** button that leads to **Fix now**.
+- **With `--four-eyes`** the same lists are called **Action needed** and show *Waiting for your approval*, *Waiting for another admin* or *Approved: ready to apply*. The side menu then shows a count, for example **Fixes (2)**. Viewers never see these lists.
 
 **Choosing what to fix**
 - **Leave items out.** On the fix preview every change has an **Include** tick box. Untick what you do not want, then press **Create fix plan with the ticked changes**. A plan is locked to its exact contents once created. To change it, cancel it and create a new one.

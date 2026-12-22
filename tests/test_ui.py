@@ -671,11 +671,13 @@ def test_admin_can_approve_own_fix_by_default_in_cli_mode(tmp_path, monkeypatch)
     sid = seed_scan(db)
     url = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"]
     page = a.get(url).text
-    assert "Approve and apply now" in page and "another admin must approve" not in page and "four-eyes" not in page
+    import re
+    visible = re.sub(r"<[^>]+>", " ", page.split("<main")[1].split("More options")[0]).lower()
+    assert "Fix now" in page and "approv" not in visible
     pid = url.rsplit("/", 1)[1]
     post(a, f"/plans/{pid}/approve")
     assert Store(db).get_plan(pid)["status"] == "approved" and Store(db).get_plan(pid)["approved_by"] == "alice"
-    assert "you can approve your own" in a.get("/plans").text
+    assert "Fixes you saved for later" in a.get("/plans").text and "Waiting for your approval" not in a.get("/plans").text
     ui.create_app(db)                                                  # restore the four-eyes default for later tests
 
 

@@ -284,7 +284,9 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                     out.append({"kind": "Kubernetes fix", "id": f"#{q['id']}", "href": f"/clusters/{c.id}/requests/{q['id']}",
                                 "status": q["status"], "by": q["created_by"], "target": c.id, "approved_by": q["approved_by"]})
         for a in out:
-            if a["status"] == "approved":
+            if allow_self_approve:                                 # no approvals for admins: just "not applied yet"
+                a["todo"], a["mine"] = "Saved, not applied yet", True
+            elif a["status"] == "approved":
                 a["todo"], a["mine"] = "Approved: ready to apply", True
             elif a["by"] == user and not allow_self_approve:
                 a["todo"], a["mine"] = "Waiting for another admin to approve", False
@@ -1420,8 +1422,15 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                    tz: str = Form("UTC"), dry_run: str = Form(""), canary: str = Form(""), batch_size: int = Form(3),
                    force_window: str = Form(""), reason: str = Form("")):
         s = store()
-        if not s.get_plan(pid):
+        p = s.get_plan(pid)
+        if not p:
             raise HTTPException(404, "unknown plan")
+        if allow_self_approve and not dry_run and p["status"] == "proposed":   # no separate approval step for admins
+            try:
+                hardening.approve_plan(s, pid, user, allow_self=True)
+            except ValueError as e:
+                flash(request, str(e), "err")
+                return go(f"/plans/{pid}")
 
         def work(log):
             st = Store(db_path)
