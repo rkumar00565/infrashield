@@ -77,7 +77,7 @@ infrashield ui add-user YOURNAME          # once, prints your login token
 infrashield ui serve --host 0.0.0.0 --tls-self-signed
 ```
 
-It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. Without TLS the UI shows a warning, because tokens would travel unencrypted. Pages are refused if the address in the browser is not one of the server's own addresses (add others with `--allow-host NAME`).
+It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. Without TLS the UI shows a warning, because tokens would travel unencrypted. Any IP address works (including a public IP your cloud provider maps to the server); a host name must be added with `--allow-host NAME`.
 
 ## Where things run
 

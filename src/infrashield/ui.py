@@ -14,6 +14,7 @@ Security model (internal tool):
 """
 from __future__ import annotations
 
+import ipaddress
 import asyncio
 import hashlib
 import hmac
@@ -170,7 +171,27 @@ class Throttle:
 
 
 # ---------------------------------------------------------------- app
-def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False, secure_cookies: bool = False) -> FastAPI:
+
+
+class IPOrTrustedHost(TrustedHostMiddleware):
+    """TrustedHost that also accepts any IP-literal Host header."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            host = dict(scope["headers"]).get(b"host", b"").decode("latin1")
+            if host.startswith("[") and "]" in host:
+                h = host[1:host.index("]")]
+            else:
+                h = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+            try:
+                ipaddress.ip_address(h)
+                return await self.app(scope, receive, send)
+            except ValueError:
+                pass
+        await super().__call__(scope, receive, send)
+
+
+def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False, secure_cookies: bool = False, any_ip: bool = False) -> FastAPI:
     db_path = Path(db_path)
     state = db_path.parent
     keydir, kubedir = state / "keys", state / "kubeconfigs"
@@ -185,7 +206,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="infrashield", same_site="strict",
                        https_only=secure_cookies, max_age=8 * 3600)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver", *(allowed_hosts or [])])
+    names = ["localhost", "127.0.0.1", "[::1]", "testserver", *(allowed_hosts or [])]
+    # any_ip: reached by an IP the machine may not see on itself (public/NAT cloud address). IP literals cannot be
+    # DNS-rebinding victims, so they are accepted; host names still need --allow-host.
+    app.add_middleware(IPOrTrustedHost if any_ip else TrustedHostMiddleware, allowed_hosts=names)
     jobs, throttle = Jobs(), Throttle()
 
     @app.middleware("http")

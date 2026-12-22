@@ -430,7 +430,7 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1
     if not loopback and not ssl_args:
         console.print("[yellow]Warning: no TLS. Tokens and pages travel unencrypted. Add --tls-self-signed, or use a TLS reverse proxy / VPN.[/yellow]")
     application = ui_mod.create_app(db, names, allow_self_approve=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1",
-                                    secure_cookies=bool(ssl_args))
+                                    secure_cookies=bool(ssl_args), any_ip=host == "0.0.0.0")
     scheme = "https" if ssl_args else "http"
     shown = names if host == "0.0.0.0" and names else [host]
     for n in shown:

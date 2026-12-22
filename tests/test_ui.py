@@ -480,3 +480,12 @@ def test_manage_hosts_and_kubernetes_pages(env):
         t = v.get(u).text
         assert "Delete cluster" not in t and "Add host" not in t.split("<main>")[1]
     assert "Manage Kubernetes" in a.get("/").text and "Manage hosts" in a.get("/").text
+
+
+def test_ip_literal_hosts_only_when_enabled(tmp_path):
+    from pathlib import Path
+    for any_ip, want in ((False, 400), (True, 200)):
+        app = ui.create_app(Path(tmp_path) / f"h{any_ip}.db", [], any_ip=any_ip)
+        c = TestClient(app, base_url="http://x", follow_redirects=False)
+        assert c.get("/login", headers={"host": "203.0.113.9:8800"}).status_code == want
+        assert c.get("/login", headers={"host": "evil.example"}).status_code == 400
