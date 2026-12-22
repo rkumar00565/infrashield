@@ -123,7 +123,10 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
         if on_event is None:
             return
         n_fail = sum(f.status.value == "FAIL" for f in r.findings or [])
-        on_event.line(f"{r.asset_id}: " + (f"done, {n_fail} failing checks" if r.reachable else f"UNREACHABLE ({r.detail[:120]})"))
+        if r.reachable:
+            on_event.line(f"{r.asset_id}: done, {n_fail} failing checks")
+        else:                                                   # makes the job end as failed when the log supports it
+            getattr(on_event, "problem", on_event.line)(f"{r.asset_id}: UNREACHABLE, not scanned ({r.detail[:120]})")
         on_event.progress(done[0], total, r.asset_id)
 
     if on_event is not None:

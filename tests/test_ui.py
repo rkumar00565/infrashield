@@ -540,3 +540,20 @@ def test_job_page_has_progress_and_console(env):
     finally:
         sch.execute_scan = orig
     assert 'role="progressbar"' in html and "web-1: done, 2 failing checks" in html and 'class="console"' in html
+
+
+def test_scan_job_fails_when_a_host_is_unreachable(env, monkeypatch):
+    from infrashield import scan as scanner
+    db, client, tokens, app = env
+    a = client("alice")
+    Store(db).upsert_asset(Asset(id="down-1", host="10.9.9.9", host_key_fingerprint="x", host_key="k"))
+
+    async def fake_scan_all(assets, rules, tools=(), on_done=None):
+        rs = [scanner.HostResult(x.id, False, "connection refused", []) for x in assets]
+        for r in rs:
+            on_done(r)
+        return rs
+    monkeypatch.setattr(scanner, "scan_all", fake_scan_all)
+    out = wait_job(a, post(a, "/scan", only="down-1").headers["location"])
+    assert ">failed<" in out and "PROBLEM down-1: UNREACHABLE, not scanned (connection refused)" in out
+    assert "1 problem(s)" in out and "Continue" in out                                   # results page still reachable

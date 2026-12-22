@@ -6,5 +6,5 @@
 <div class="prog" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ pct if pr or j.status == 'done' else 8 }}%;{% if j.status == 'failed' %}background:var(--critical){% endif %}"></i></div>
 {% if not pr and j.status == 'running' %}<p class="hint">Working… this step does not report percentages; the console below shows what is happening.</p>{% endif %}
 <div class="console" aria-label="Console output">{% for l in j.log|reverse %}<div>{{ l }}</div>{% else %}<div class="mut">waiting for output…</div>{% endfor %}</div></div>
-{% if j.status == 'failed' and j.problems %}<div class="banner err"><b>{{ j.problems }} problem(s).</b> The job ran to the end, but some hosts or changes failed or were rolled back. Read the PROBLEM lines in the console.</div>{% endif %}
+{% if j.status == 'failed' and j.problems %}<div class="banner err"><b>{{ j.problems }} problem(s).</b> The job ran to the end, but not everything worked: a host could not be reached, or a change failed or was rolled back. The PROBLEM lines in the console say which.</div>{% endif %}
 {% if j.next %}<p><a class="btn" href="{{ j.next }}">Continue</a></p>{% elif j.status == 'failed' %}<p><a class="btn sec" href="{{ j.back }}">Back</a></p>{% endif %}{% endblock %}
