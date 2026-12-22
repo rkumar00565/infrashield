@@ -170,3 +170,20 @@ def test_remove_tools_mode_present():
     s = onboarding.render_script("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeytestkeytestkeytestkeytestkey1234 t")
     assert 'remove-tools' in s and "rm -rf /root/.cache/trivy" in s
     assert subprocess.run(["sh", "-n", "-c", s], capture_output=True).returncode == 0
+
+
+def test_failed_image_is_a_job_problem(env, monkeypatch):
+    from infrashield import scan as scanner
+    db, client, tokens, app = env
+    a = client("alice")
+    Store(db).upsert_asset(Asset(id="node1", host="10.0.0.1", host_key_fingerprint="x", host_key="k"))
+
+    async def fake_scan_all(assets, rules, tools=(), on_done=None):
+        rs = [scanner.HostResult(x.id, True, "", adapters.parse_trivy_images(OUT, x)) for x in assets]
+        for r in rs:
+            on_done(r)
+        return rs
+    monkeypatch.setattr(scanner, "scan_all", fake_scan_all)
+    out = wait_job(a, post(a, "/scan", only="node1").headers["location"])
+    assert ">failed<" in out and "PROBLEM node1: image registry.local/broken:1 could not be scanned" in out
+    assert "1 problem(s)" in out and "Continue" in out                                    # the other images are still saved
