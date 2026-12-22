@@ -8,20 +8,20 @@ from test_ui import env, csrf, post  # noqa: F401  (fixture reuse)
 
 
 def _pods():
-    return {"items": [
+    return [
         {"metadata": {"namespace": "app", "name": "web-1"}, "spec": {"nodeName": "n1", "hostNetwork": True,
          "containers": [{"image": "nginx:latest", "securityContext": {"privileged": True}}]},
          "status": {"phase": "Running", "containerStatuses": [{"restartCount": 7, "state": {}}]}},
         {"metadata": {"namespace": "app", "name": "db-1"}, "spec": {"nodeName": "n1", "containers": [{"image": "pg:15"}]},
          "status": {"phase": "Pending", "containerStatuses": [{"state": {"waiting": {"reason": "ImagePullBackOff"}}}]}},
-    ]}
+    ]
 
 
 def _nodes():
-    return {"items": [{"metadata": {"name": "n1", "labels": {"node-role.kubernetes.io/control-plane": ""}},
+    return [{"metadata": {"name": "n1", "labels": {"node-role.kubernetes.io/control-plane": ""}},
                        "status": {"conditions": [{"type": "Ready", "status": "True"}],
                                   "nodeInfo": {"kubeletVersion": "v1.30", "osImage": "Rocky"},
-                                  "addresses": [{"type": "InternalIP", "address": "10.0.0.1"}]}}]}
+                                  "addresses": [{"type": "InternalIP", "address": "10.0.0.1"}]}}]
 
 
 def test_cluster_inventory_flags_threats():

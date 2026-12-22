@@ -58,7 +58,8 @@ def _items(facts, name: str) -> list[dict]:
     if not f or not f.ok:
         return []
     try:
-        return json.loads(f.stdout).get("items", [])
+        data = json.loads(f.stdout)
+        return data if isinstance(data, list) else data.get("items", [])
     except (ValueError, AttributeError):
         return []
 

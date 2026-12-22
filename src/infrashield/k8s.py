@@ -72,7 +72,17 @@ def _slim(obj: dict, keep_command: bool = False) -> dict:
                 if not keep_command:
                     c.pop("command", None)
                     c.pop("args", None)
-    obj.pop("status", None) if obj.get("kind") != "Node" else None
+    st = obj.get("status")
+    if isinstance(st, dict) and "nodeInfo" in st:          # Node: keep (versions, readiness, addresses)
+        return obj
+    if isinstance(spec, dict) and "containers" in spec and isinstance(st, dict):   # Pod: keep only phase and brief state
+        brief = []
+        for cs in st.get("containerStatuses") or []:
+            state = {k: {"reason": (v or {}).get("reason")} for k, v in (cs.get("state") or {}).items() if k in ("waiting", "terminated")}
+            brief.append({"restartCount": cs.get("restartCount", 0), "state": state})
+        obj["status"] = {"phase": st.get("phase"), "containerStatuses": brief}
+        return obj
+    obj.pop("status", None)
     return obj
 
 
