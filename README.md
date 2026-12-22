@@ -51,7 +51,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 
 ## What it looks like
 
-Screenshots use demo data (fake hosts `web1`, `node1` and cluster `k1`), not a real environment.
+Screenshots use demo data (fake hosts `web1`, `node1`, cluster `k1`, admins `alice` and `ravi`), not a real environment.
 
 **Overview**: every host and cluster, riskiest first, with a "Get started" checklist.
 ![Overview](docs/screenshots/overview.png)
@@ -70,6 +70,15 @@ Screenshots use demo data (fake hosts `web1`, `node1` and cluster `k1`), not a r
 
 **Host page**: services and open ports; offers to add the cluster when the host is a Kubernetes master.
 ![Host](docs/screenshots/host.png)
+
+**Fix preview**: every change InfraShield would make, with an *Include* tick box to leave items out, and why the rest are left out.
+![Fix preview](docs/screenshots/fix-preview.png)
+
+**Applying a fix**: *Approve and apply now* opens a live progress bar and console; afterwards the host is scanned again and *Continue* opens the new results.
+![Apply console](docs/screenshots/job-console.png)
+
+**Fixes and Action needed**: everything waiting for an approval or to be applied, with a count in the menu.
+![Fixes](docs/screenshots/fixes.png)
 
 ### Open the UI by the server's IP address
 
