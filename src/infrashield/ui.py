@@ -996,8 +996,9 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             props = analysis(s, c)
             todo = k8sfix.select(props, mode, chosen)
             if not todo:
-                flash(request, "Nothing to request for that choice (blocked fixes are never applied).", "err")
-                return go(f"/clusters/{cid}/fix")
+                flash(request, "Nothing was applied: no fix is ticked. Tick the fixes you want (safe ones are ticked for you), "
+                               "or choose 'Apply all safe fixes automatically', then press Fix now again.", "err")
+                return go(f"/clusters/{cid}/fix#fixnow")
             rid = k8sfix.create_request(s, cid, mode, todo, user)
         except Exception as e:  # noqa: BLE001
             flash(request, f"Could not create the request: {_short(e)}", "err")
@@ -1360,10 +1361,13 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 left = {i["asset_id"] for i in body["items"]}
                 body["host_keys"] = {a: fp for a, fp in body["host_keys"].items() if a in left}
                 if not body["items"]:
-                    raise ValueError("nothing ticked: tick at least one change to create a plan")
+                    raise ValueError("Nothing was applied: no change is ticked. Tick at least one change, then press Fix now again.")
             plan = hardening.create_plan(s, body, user)
         except ValueError as e:
             flash(request, str(e), "err")
+            if picking:                                            # back to the same confirm page, message by the button
+                from urllib.parse import urlencode
+                return go(f"/scans/{sid}/fix?" + urlencode({"max_impact": max_impact, "min_severity": min_severity, "group": group}) + "#fixnow")
             return go(f"/scans/{sid}")
         if now and allow_self_approve:                             # "Fix now": approve, apply, re-scan in one live job
             return plan_approve(request, plan["id"], user, then="apply")

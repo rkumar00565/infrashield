@@ -708,7 +708,7 @@ def test_fix_preview_tick_boxes_leave_items_out(env):
     body = json.loads(Store(db).get_plan(url.rsplit("/", 1)[1])["body"])
     assert sorted(f"{i['asset_id']}|{i['rule_id']}" for i in body["items"]) == sorted(keep)
     r = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1")
-    assert r.headers["location"] == f"/scans/{sid}"                            # nothing ticked: refused, explained
+    assert r.headers["location"].startswith(f"/scans/{sid}/fix?") and r.headers["location"].endswith("#fixnow")  # nothing ticked: back to confirm
 
 
 def test_cancel_plan(env):
@@ -775,4 +775,27 @@ def test_fix_now_cluster_one_click(tmp_path):
     assert r.headers["location"].startswith("/jobs/")
     out = wait_job(a, r.headers["location"])
     assert ops.log.count(("patch", "Namespace", "empty")) == 1 and "1 applied" in out
+    ui.create_app(db)
+
+
+def test_fix_now_with_nothing_ticked_explains_by_the_button(tmp_path):
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield.models import Cluster
+    db, app, a = _self_app(tmp_path)
+    s = Store(db)
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc), fix_kubeconfig=str(kc)))
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: FakeOps()
+    page = a.get("/clusters/k1/fix").text
+    assert 'value="CLU-008:Namespace:clean" checked' in page and 'value="CLU-008:Namespace:empty">' in page  # only safe ones pre-ticked
+    r = post(a, "/clusters/k1/fix", mode="prompt", now="1")                       # nothing ticked
+    assert r.headers["location"].endswith("#fixnow")
+    again = a.get("/clusters/k1/fix").text
+    assert again.count("no fix is ticked") == 2                                   # at the top and next to the button
+    sid = seed_scan(db)
+    r = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1", now="1")
+    back = a.get(r.headers["location"].split("#")[0]).text
+    assert "no change is ticked" in back.split('id="fixnow"')[1]
     ui.create_app(db)

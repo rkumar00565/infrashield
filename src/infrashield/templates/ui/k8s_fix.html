@@ -22,19 +22,19 @@
 <div class="row"><b class="grow">{{ p.title }}</b>{% if p.verdict == 'safe' %}<span class="pill good">safe</span>{% elif p.verdict == 'confirm' %}<span class="pill s-medium">needs your OK</span>{% else %}<span class="pill s-critical">blocked</span>{% endif %}</div>
 <ul style="margin:6px 0 0;padding-left:20px">{% for r in p.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
 {% if p.suggestion %}<div class="tip" style="margin-bottom:0"><b>Suggested:</b> {{ p.suggestion }}</div>{% endif %}
-{% if p.op and role == 'admin' %}<label style="font-weight:500;margin-top:8px"><input type="checkbox" name="pick" value="{{ p.key }}"> Apply this fix</label>{% endif %}</div>{% endfor %}
+{% if p.op and role == 'admin' %}<label style="font-weight:500;margin-top:8px"><input type="checkbox" name="pick" value="{{ p.key }}"{% if p.verdict == 'safe' %} checked{% endif %}> Apply this fix</label>{% endif %}</div>{% endfor %}
 </details>
 {% else %}{% if not err %}<div class="card empty"><h2>Nothing to fix</h2><p class="mut">No fixable findings were found in the live cluster.</p></div>{% endif %}{% endfor %}
 
 {% if role == 'admin' and (counts.safe or counts.confirm) %}
-<div class="card"><h2>Which fixes should be requested?</h2>
+<div class="card" id="fixnow"><h2>Which fixes should be applied?</h2><p class="mut" style="margin-top:0">Safe fixes are ticked for you. Tick any "needs your OK" fix you also want.</p>
 <label style="font-weight:500"><input type="radio" name="mode" value="prompt" checked> <b>Ask me for each fix</b> — only the ones ticked above are applied.</label>
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_safe"> <b>Apply all safe fixes automatically</b> — ignores ticks; anything that needs your OK is left alone.</label>
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_all"> <b>Apply everything allowed automatically</b> — includes fixes marked "needs your OK". Blocked fixes are still never applied.</label>
 <label style="font-weight:500;margin-left:24px"><input type="checkbox" name="ack" value="yes"> I understand this can restart applications and remove access.</label>
 <p class="hint">Before each change InfraShield re-reads the cluster, asks the API server to validate it (dry run), applies it, checks the cluster and the workload afterwards, and reverts it automatically if something looks wrong.</p>
 {% if four_eyes %}<button>Request approval</button><p class="hint">Nothing changes yet. A second admin reviews and approves the request, then it can be applied.</p>
-{% else %}<button name="now" value="1">Fix now</button> <button class="sec">Save for later</button><p class="hint"><b>Fix now</b> applies the chosen fixes straight away with a live console, then scans the cluster again.{% if not has_key %} <b>First set up <a href="#access">Fix access</a></b>: without write access nothing can be changed.{% endif %}</p>{% endif %}</div>{% endif %}
+{% else %}{% if flash and flash.kind == 'err' %}<div class="flash err" id="fixnow-msg">{{ flash.msg }}</div>{% endif %}<button name="now" value="1">Fix now</button> <button class="sec">Save for later</button><p class="hint"><b>Fix now</b> applies the chosen fixes straight away with a live console, then scans the cluster again.{% if not has_key %} <b>First set up <a href="#access">Fix access</a></b>: without write access nothing can be changed.{% endif %}</p>{% endif %}</div>{% endif %}
 </form>
 
 <div class="card" id="access"><h2>Fix access</h2>
