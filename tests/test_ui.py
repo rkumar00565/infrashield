@@ -691,3 +691,19 @@ def test_cli_serve_defaults_to_self_approve(monkeypatch, tmp_path):
     assert seen["allow_self_approve"] is True
     assert CliRunner().invoke(cli.app, ["ui", "serve", "--db", db, "--four-eyes"]).exit_code == 0
     assert seen["allow_self_approve"] is False
+
+
+def test_fix_preview_tick_boxes_leave_items_out(env):
+    import json
+    db, client, tokens, app = env
+    a = client("alice")
+    sid = seed_scan(db)
+    prev = a.get(f"/scans/{sid}/fix?max_impact=medium").text
+    items = [v.split('"')[0] for v in prev.split('name="pick" value="')[1:]]
+    assert len(items) >= 2 and "Untick any change" in prev
+    keep = items[1:]
+    url = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1", pick=keep).headers["location"]
+    body = json.loads(Store(db).get_plan(url.rsplit("/", 1)[1])["body"])
+    assert sorted(f"{i['asset_id']}|{i['rule_id']}" for i in body["items"]) == sorted(keep)
+    r = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1")
+    assert r.headers["location"] == f"/scans/{sid}"                            # nothing ticked: refused, explained

@@ -1340,10 +1340,18 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     @app.post("/scans/{sid}/fix")
     def fix_create(request: Request, sid: int, user: str = Depends(admin), max_impact: str = Form("low"),
-                   min_severity: str = Form("info"), group: str = Form("")):
+                   min_severity: str = Form("info"), group: str = Form(""), picking: str = Form(""),
+                   pick: list[str] = Form([])):
         s = store()
         try:
             body, _ = hardening.build_plan(s, sid, group=group or None, max_impact=max_impact, min_severity=min_severity)
+            if picking:                                            # the preview's tick boxes: keep only what is ticked
+                keep = set(pick)
+                body["items"] = [i for i in body["items"] if f"{i['asset_id']}|{i['rule_id']}" in keep]
+                left = {i["asset_id"] for i in body["items"]}
+                body["host_keys"] = {a: fp for a, fp in body["host_keys"].items() if a in left}
+                if not body["items"]:
+                    raise ValueError("nothing ticked: tick at least one change to create a plan")
             plan = hardening.create_plan(s, body, user)
         except ValueError as e:
             flash(request, str(e), "err")
