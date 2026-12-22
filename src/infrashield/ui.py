@@ -604,6 +604,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                       fix_key_path=str(keydir / "fix_ed25519") if (keydir / "fix_ed25519").exists() else None)
             if s.get_asset(a.id):
                 raise ValueError(f"host '{a.id}' already exists")
+            if a.username != "infrashield":          # an existing account (e.g. rocky with sudo): fixes use it too
+                a.fix_username, a.fix_key_path = a.username, a.key_path
         except ValueError as e:
             flash(request, f"Cannot add host: {_short(e)}", "err")
             return go("/hosts/new")
@@ -685,9 +687,14 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, str(e), "err")
             return go(f"/hosts/{host_id}")
         old, a.username = a.username, new
+        if new == "infrashield":                      # back to the onboarding accounts: separate, normally-off fix account
+            a.fix_username = "infrashield-fix"
+            a.fix_key_path = str(keydir / "fix_ed25519") if (keydir / "fix_ed25519").exists() else None
+        else:                                         # an existing account: scans and fixes both use it, with the same key
+            a.fix_username, a.fix_key_path = new, a.key_path
         s.upsert_asset(a)
-        s.audit(user, "host.username", f"{host_id} {old} -> {new}")
-        flash(request, f"{host_id} now connects as '{new}'. Test the connection to check it.")
+        s.audit(user, "host.username", f"{host_id} {old} -> {new} (fixes as {a.fix_username})")
+        flash(request, f"{host_id} now connects as '{new}' for scans and as '{a.fix_username}' for fixes. Test the connection to check it.")
         return go(f"/hosts/{host_id}")
 
     @app.post("/hosts/{host_id}/hostkey")
@@ -1509,9 +1516,16 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             for r in reports:
                 (log.problem if r.status in BAD else log.line)(f"{r.asset_id}: {r.status} {r.detail}")
                 if "PermissionDenied" in (r.detail or "") or "Permission denied" in (r.detail or ""):
-                    log.line(f"    WHAT TO DO: fix access is turned off on {r.asset_id}, so InfraShield cannot log in to change it. "
-                             "On that server run: sudo sh infrashield-onboard.sh enable-remediation (turn it off again "
-                             "afterwards with disable-remediation), then press Apply again. Nothing was changed.")
+                    ha = st.get_asset(r.asset_id)
+                    if ha and ha.fix_username == "infrashield-fix":
+                        log.line(f"    WHAT TO DO: fix access is turned off on {r.asset_id}, so InfraShield cannot log in to change it. "
+                                 "On that server run: sudo sh infrashield-onboard.sh enable-remediation (turn it off again "
+                                 "afterwards with disable-remediation), then press Fix now again. Or, to fix with an existing "
+                                 "sudo account instead, set it as the SSH username on the host page. Nothing was changed.")
+                    else:
+                        log.line(f"    WHAT TO DO: InfraShield could not log in to {r.asset_id} as '{ha.fix_username if ha else '?'}' "
+                                 "for fixes. Check that account has the InfraShield SSH key and passwordless sudo, then press "
+                                 "Fix now again. Nothing was changed.")
                 for i in r.items:
                     log.line(f"    {i.rule_id}: {i.status} {i.detail}")
             changed = sorted({r.asset_id for r in reports if r.status == "verified"})

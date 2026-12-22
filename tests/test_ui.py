@@ -74,6 +74,8 @@ def test_add_host_with_ssh_username(env):
     assert post(a, "/hosts/new", host="10.0.0.7", id="db-1", username="rocky").headers["location"] == "/hosts/db-1"
     s = Store(db)
     assert s.get_asset("db-1").username == "rocky"
+    a1 = s.get_asset("db-1")
+    assert a1.fix_username == "rocky" and a1.fix_key_path == a1.key_path      # existing sudo account: fixes use it too
     assert 'USER_NAME="rocky"' in a.get("/hosts/db-1/onboard.sh").text or "rocky" in a.get("/hosts/db-1/onboard.sh").text
     assert post(a, "/hosts/new", host="10.0.0.8", id="r", username="root").headers["location"] == "/hosts/new"
     assert post(a, "/hosts/new", host="10.0.0.8", id="r", username="bad name;x").headers["location"] == "/hosts/new"
@@ -84,6 +86,11 @@ def test_add_host_with_ssh_username(env):
     assert s.get_asset("db-1").username == "ops"
     assert post(client("bob") if False else a, "/hosts/new", host="10.0.0.9", id="d").status_code == 303
     assert s.get_asset("d").username == "infrashield"                       # default when left as is
+    assert s.get_asset("d").fix_username == "infrashield-fix"               # default keeps the separate, off-by-default fix account
+    post(a, "/hosts/d/username", username="rocky")
+    assert s.get_asset("d").fix_username == "rocky"
+    post(a, "/hosts/d/username", username="infrashield")
+    assert s.get_asset("d").fix_username == "infrashield-fix" and s.get_asset("d").fix_key_path.endswith("fix_ed25519")
 
 
 def test_add_host_pin_flow(env, monkeypatch):
