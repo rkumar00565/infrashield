@@ -74,10 +74,13 @@ Screenshots use demo data (fake hosts `web1`, `node1`, cluster `k1`, admins `ali
 **Fix preview**: every change InfraShield would make, with an *Include* tick box to leave items out, and why the rest are left out.
 ![Fix preview](docs/screenshots/fix-preview.png)
 
-**Applying a fix**: *Approve and apply now* opens a live progress bar and console; afterwards the host is scanned again and *Continue* opens the new results.
+**Applying a fix**: *Fix now* opens a live progress bar and console; afterwards the host is scanned again and *Continue* opens the new results.
 ![Apply console](docs/screenshots/job-console.png)
 
-**Fixes and Action needed**: everything waiting for an approval or to be applied, with a count in the menu.
+**When a fix fails**: the job is marked *failed* and a red box lists each problem and what to do next (here: fix access was turned off on the server).
+![Failed fix](docs/screenshots/job-failed.png)
+
+**Fixes**: fixes saved for later (*Fixes not applied yet*), each with Open → Fix now. With `--four-eyes` this is *Action needed*, with a count in the menu.
 ![Fixes](docs/screenshots/fixes.png)
 
 ### Open the UI by the server's IP address
@@ -109,7 +112,7 @@ uv run infrashield ui serve                     # http://127.0.0.1:8800
 In the browser: sign in with the token, then
 1. **Setup**: one click creates the SSH keys (assessment key + separate fix key).
 1b. **One-command setup**: generates a script that, run on a server, detects Linux and Kubernetes and connects both (section 10c). Or use the manual steps below.
-2. **Manage hosts / Manage Kubernetes**: each has its own guide, status table and Scan / Results / Fix buttons. **Add host**: address and name (or paste many). The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
+2. **Manage hosts / Manage Kubernetes**: each has its own guide, status table and Scan / Results / Fix buttons. **Add host**: address, SSH port, **SSH username** (default `infrashield`; any existing non-root account whose `authorized_keys` has the InfraShield key also works, and the onboarding script creates the account if it is missing) and name (or paste many). The username can be changed later on the host page (*Save username*); root is refused. The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
 3. **Add Kubernetes**: download the read-only RBAC manifest, upload a kubeconfig (stored 0600; exec plugins and insecure TLS are rejected).
 4. **Scan** from the dashboard (everything, a group, or one host/cluster); results, HTML/PDF/CSV, and "compare with previous scan" are one click.
 5. **Fix vulnerabilities**: preview the automatic fixes, untick what you want to leave out, create a plan, approve it and apply it, with automatic rollback (see *Fixing in the web UI* below). Rollback is also a button. Hosts and clusters can be deleted from their page or the dashboard (type the name to confirm; history is kept; a host in an open fix plan cannot be deleted).
@@ -321,7 +324,7 @@ Add `--html compare.html` for a standalone, shareable comparison page (summary c
 - **With `--four-eyes`** the same lists are called **Action needed** and show *Waiting for your approval*, *Waiting for another admin* or *Approved: ready to apply*. The side menu then shows a count, for example **Fixes (2)**. Viewers never see these lists.
 
 **Choosing what to fix**
-- **Leave items out.** On the fix preview every change has an **Include** tick box. Untick what you do not want, then press **Create fix plan with the ticked changes**. A plan is locked to its exact contents once created. To change it, cancel it and create a new one.
+- **Leave items out.** On the fix preview every change has an **Include** tick box. Untick what you do not want, then press **Fix now** (or **Save as a plan for later**). A plan is locked to its exact contents once created. To change it, cancel it and create a new one.
 - **Cancel.** **Cancel this plan** removes a plan that has not run yet from *Action needed*. Nothing is changed on any server. Kubernetes requests have **Reject** for the same purpose.
 
 **Applying**
@@ -335,8 +338,11 @@ Add `--html compare.html` for a standalone, shareable comparison page (summary c
 - The job ends as **failed**, with `PROBLEM` lines and a red box, when any of these happens:
   - a host is unreachable;
   - a container image cannot be scanned;
-  - a change fails or is rolled back.
-- Kubernetes **Apply now** always opens a console. If something is missing, such as write access, the console says what to do.
+  - a change fails or is rolled back;
+  - the cluster refuses a change (for example 403 Forbidden because the fix kubeconfig is read-only).
+- The red box lists each problem in plain words and, under **What to do**, the next step: for example *turn on fix access with `enable-remediation`* for a server, or *upload a kubeconfig that can edit the cluster* under **Fix access** for a cluster. Nothing is changed when a change is refused.
+- Kubernetes **Fix now** / **Apply now** always opens a console. If something is missing, such as write access, the console and the red box say what to do.
+- **Pressing Fix now with nothing ticked** changes nothing; the message *Nothing was applied: no fix is ticked* appears right next to the button. On a cluster's Fix page the **safe** fixes are ticked for you.
 
 **After applying**
 - **Rescan.** After a real apply, InfraShield scans the changed hosts or cluster again in the same job and opens the new results.

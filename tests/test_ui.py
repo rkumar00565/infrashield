@@ -66,6 +66,26 @@ def test_csrf_viewer_and_host_header(env):
     assert "default-src 'none'" in h["content-security-policy"] and h["cache-control"] == "no-store"
 
 
+def test_add_host_with_ssh_username(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    post(a, "/setup/keys")
+    assert 'name="username"' in a.get("/hosts/new").text
+    assert post(a, "/hosts/new", host="10.0.0.7", id="db-1", username="rocky").headers["location"] == "/hosts/db-1"
+    s = Store(db)
+    assert s.get_asset("db-1").username == "rocky"
+    assert 'USER_NAME="rocky"' in a.get("/hosts/db-1/onboard.sh").text or "rocky" in a.get("/hosts/db-1/onboard.sh").text
+    assert post(a, "/hosts/new", host="10.0.0.8", id="r", username="root").headers["location"] == "/hosts/new"
+    assert post(a, "/hosts/new", host="10.0.0.8", id="r", username="bad name;x").headers["location"] == "/hosts/new"
+    assert s.get_asset("r") is None
+    assert post(a, "/hosts/db-1/username", username="ops").status_code == 303
+    assert s.get_asset("db-1").username == "ops" and 'value="ops"' in a.get("/hosts/db-1").text
+    post(a, "/hosts/db-1/username", username="root")
+    assert s.get_asset("db-1").username == "ops"
+    assert post(client("bob") if False else a, "/hosts/new", host="10.0.0.9", id="d").status_code == 303
+    assert s.get_asset("d").username == "infrashield"                       # default when left as is
+
+
 def test_add_host_pin_flow(env, monkeypatch):
     db, client, tokens, app = env
     a = client("alice")

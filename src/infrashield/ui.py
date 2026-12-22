@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import threading
 import time
@@ -156,6 +157,16 @@ class JobLog(list):
 
     def progress(self, done: int, total: int, label: str = "") -> None:
         self.job["progress"] = {"done": done, "total": max(total, 1), "label": label}
+
+
+def _ssh_user(name: str) -> str:
+    """SSH login name for a host: a plain Linux user name (never root, never empty)."""
+    n = (name or "").strip() or "infrashield"
+    if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", n):
+        raise ValueError(f"'{n}' is not a valid Linux user name (lowercase letters, digits, _ and -)")
+    if n == "root":
+        raise ValueError("connecting as root is not allowed: use a normal account; the setup script gives it only the access it needs")
+    return n
 
 
 BAD = ("failed", "rolled_back", "not_attempted")   # host/change outcomes that make a job end as failed
@@ -561,7 +572,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     @app.post("/hosts/new")
     def host_create(request: Request, user: str = Depends(admin), id: str = Form(""), host: str = Form(""),
-                    port: int = Form(22), environment: str = Form("unknown"), groups: str = Form("")):
+                    port: int = Form(22), environment: str = Form("unknown"), groups: str = Form(""),
+                    username: str = Form("infrashield")):
         if not (keydir / "id_ed25519").exists():
             flash(request, "Create the InfraShield keys first (Setup).", "err")
             return go("/setup")
@@ -569,6 +581,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         try:
             a = Asset(id=id.strip() or host.strip().replace(":", "-"), host=host.strip(), port=port, environment=environment.strip() or "unknown",
                       groups=[g.strip() for g in groups.split(",") if g.strip()], key_path=str(keydir / "id_ed25519"),
+                      username=_ssh_user(username),
                       fix_key_path=str(keydir / "fix_ed25519") if (keydir / "fix_ed25519").exists() else None)
             if s.get_asset(a.id):
                 raise ValueError(f"host '{a.id}' already exists")
@@ -635,13 +648,28 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     @app.get("/hosts/{host_id}/onboard.sh")
     def host_script(host_id: str, user: str = Depends(viewer), remediation: int = 0):
         s = store()
-        get_host(s, host_id)
         pub = _read(keydir / "id_ed25519.pub")
         if not pub:
             raise HTTPException(409, "create keys first")
         fix = _read(keydir / "fix_ed25519.pub") if remediation else None
-        text = onboarding.render_script(pub, fix_pubkey=fix or None)
+        a = get_host(s, host_id)
+        text = onboarding.render_script(pub, user=a.username, fix_pubkey=fix or None)
         return Response(text, media_type="text/x-shellscript", headers={"Content-Disposition": 'attachment; filename="infrashield-onboard.sh"'})
+
+    @app.post("/hosts/{host_id}/username")
+    def host_username(request: Request, host_id: str, user: str = Depends(admin), username: str = Form("")):
+        s = store()
+        a = get_host(s, host_id)
+        try:
+            new = _ssh_user(username)
+        except ValueError as e:
+            flash(request, str(e), "err")
+            return go(f"/hosts/{host_id}")
+        old, a.username = a.username, new
+        s.upsert_asset(a)
+        s.audit(user, "host.username", f"{host_id} {old} -> {new}")
+        flash(request, f"{host_id} now connects as '{new}'. Test the connection to check it.")
+        return go(f"/hosts/{host_id}")
 
     @app.post("/hosts/{host_id}/hostkey")
     def host_fetch_key(request: Request, host_id: str, user: str = Depends(admin)):

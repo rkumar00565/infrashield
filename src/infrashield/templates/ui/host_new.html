@@ -1,8 +1,9 @@
 {% extends "base.html" %}{% block body %}<h1>Add a host</h1>
-<div class="tip">You need: the server address, a login name for the <code>infrashield</code> account, and the SSH keys from <a href="/setup">SSH keys</a>. After adding, follow the 3 steps on the next page. <a href="/help#start">Quick start</a></div>
+<div class="tip">You need: the server address, the SSH username InfraShield logs in as (default <code>infrashield</code>; any existing non-root account that has the InfraShield key also works), and the SSH keys from <a href="/setup">SSH keys</a>. After adding, follow the 3 steps on the next page. <a href="/help#start">Quick start</a></div>
 {% if not keys_ready %}<div class="flash err">Create the SSH keys first on the <a href="/setup">Setup</a> page.</div>{% endif %}
 <div class="card"><form method="post" action="/hosts/new"><input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="row"><div><label>Address (IP or DNS)</label><input name="host" required placeholder="10.0.0.12"></div>
+<div><label>SSH username</label><input name="username" value="infrashield" required pattern="[a-z_][a-z0-9_\-]{0,31}" title="a Linux user name, not root"></div>
 <div><label>SSH port</label><input name="port" type="number" value="22" min="1" max="65535"></div>
 <div><label>Name (optional)</label><input name="id" placeholder="web-prod-01"></div></div>
 <div class="row"><div><label>Environment</label><select name="environment"><option>production</option><option>staging</option><option>dev</option><option>unknown</option></select></div>

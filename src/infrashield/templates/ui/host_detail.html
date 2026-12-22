@@ -2,6 +2,10 @@
 <div class="tip">Work down the steps: onboard the server, pin its host key (this proves it is really your server), then test the connection. <a href="/help#faq">Connection problems?</a></div>
 {% if offer_cluster %}<div class="banner"><div class="grow"><b>This server is a Kubernetes master ({{ inv.k8s_master }}).</b><br><span class="mut">InfraShield can also scan the cluster itself: nodes, pods and cluster threats. Add it as a cluster?</span></div>
 {% if role == 'admin' %}<a class="btn" href="/enroll">Add as cluster (one-command setup)</a>{% endif %}<a class="btn sec" href="/clusters/new">Add manually</a></div>{% endif %}
+<div class="card"><form method="post" action="/hosts/{{ a.id }}/username" class="row" style="align-items:end"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div><label>SSH username</label>{% if role == 'admin' %}<input name="username" value="{{ a.username }}" required>{% else %}<code>{{ a.username }}</code>{% endif %}</div>
+{% if role == 'admin' %}<div><button class="sec">Save username</button></div>{% endif %}</form>
+<p class="mut">InfraShield logs in as <code>{{ a.username }}</code> with the InfraShield SSH key. Use an existing account if its <code>authorized_keys</code> already has the key; otherwise the onboarding script below creates this account for you. Never root.</p></div>
 <div class="steps">
 <div class="card step"><div><b>Onboard the server</b> <span class="mut">(the server owner runs this once, as root)</span><br>
 {% if keys_ready %}<a class="btn sec" href="/hosts/{{ a.id }}/onboard.sh">Download onboarding script</a>

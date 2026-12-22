@@ -6,7 +6,7 @@
 <div class="prog" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ pct if pr or j.status == 'done' else 8 }}%;{% if j.status == 'failed' %}background:var(--critical){% endif %}"></i></div>
 {% if not pr and j.status == 'running' %}<p class="hint">Working… this step does not report percentages; the console below shows what is happening.</p>{% endif %}
 <div class="console" aria-label="Console output">{% for l in j.log|reverse %}<div>{{ l }}</div>{% else %}<div class="mut">waiting for output…</div>{% endfor %}</div></div>
-{% if j.status == 'failed' and j.problems %}<div class="banner err"><b>Not everything worked ({{ j.problems }} problem(s)):</b>
+{% if j.status == 'failed' and j.problems %}<div class="banner err"><div class="grow"><b>Not everything worked ({{ j.problems }} problem(s)):</b>
 <ul>{% for p in (j.problem_list or [])[:10] %}<li>{{ p }}</li>{% endfor %}{% if (j.problem_list or [])|length > 10 %}<li>…and {{ j.problem_list|length - 10 }} more in the console</li>{% endif %}</ul>
-{% if j.todo %}<b>What to do:</b><ul>{% for t in j.todo %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
+{% if j.todo %}<b>What to do:</b><ul>{% for t in j.todo %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}</div></div>{% endif %}
 {% if j.next %}<p><a class="btn" href="{{ j.next }}">Continue</a></p>{% elif j.status == 'failed' %}<p><a class="btn sec" href="{{ j.back }}">Back</a></p>{% endif %}{% endblock %}
