@@ -386,6 +386,7 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1
              tls_key: Path = typer.Option(None, "--tls-key", help="TLS private key (PEM)."),
              tls_self_signed: bool = typer.Option(False, "--tls-self-signed", help="Create (once) and use a self-signed certificate for the allowed names/IPs. Browsers warn once."),
              log_level: str = typer.Option("info", "--log-level", help="debug, info (shows every request), warning or error."),
+             four_eyes: bool = typer.Option(False, "--four-eyes", help="Require a second admin to approve every fix. Default: an admin may approve their own fixes."),
              db: Path = DB_OPTION):
     """Start the web UI."""
     import ipaddress
@@ -430,12 +431,14 @@ def ui_serve(host: str = typer.Option("127.0.0.1", help="Bind address. 127.0.0.1
         ssl_args = {"ssl_certfile": str(tls_cert), "ssl_keyfile": str(tls_key)}
     if not loopback and not ssl_args:
         console.print("[yellow]Warning: no TLS. Tokens and pages travel unencrypted. Add --tls-self-signed, or use a TLS reverse proxy / VPN.[/yellow]")
-    application = ui_mod.create_app(db, names, allow_self_approve=os.environ.get("INFRASHIELD_ALLOW_SELF_APPROVE") == "1",
+    application = ui_mod.create_app(db, names, allow_self_approve=not (four_eyes or os.environ.get("INFRASHIELD_FOUR_EYES") == "1"),
                                     secure_cookies=bool(ssl_args), any_ip=host == "0.0.0.0")
     scheme = "https" if ssl_args else "http"
     shown = names if host == "0.0.0.0" and names else [host]
     for n in shown:
         console.print(f"InfraShield UI on {scheme}://{n}:{port}")
+    console.print("Fix approval: " + ("four-eyes, a second admin must approve." if four_eyes or os.environ.get("INFRASHIELD_FOUR_EYES") == "1"
+                                     else "an admin may approve their own fixes (add --four-eyes to require a second admin)."))
     console.print(f"Logging at '{log_level}'. Open exactly one of the addresses above ({scheme.upper()} - not {'http' if ssl_args else 'https'}).")
     uvicorn.run(application, host=host, port=port, log_level=log_level.lower(), **ssl_args)
 

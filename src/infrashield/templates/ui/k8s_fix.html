@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %} · Fix {{ c.id }}{% endblock %}{% block body %}
 <h1>Fix Kubernetes · {{ c.id }}</h1>
-<div class="tip">Every fix is checked before it is made. <b>Safe</b> = nothing running depends on it. <b>Needs your OK</b> = it could affect an application, so the risk is explained and you decide. <b>Blocked</b> = InfraShield will not do it automatically because it would likely break something; you get a suggestion instead. Fixes need a second admin's approval and applied changes can be undone. <a href="/help#k8sfix">How it works</a></div>
+<div class="tip">Every fix is checked before it is made. <b>Safe</b> = nothing running depends on it. <b>Needs your OK</b> = it could affect an application, so the risk is explained and you decide. <b>Blocked</b> = InfraShield will not do it automatically because it would likely break something; you get a suggestion instead. Fixes need {{ 'a second admin\'s' if four_eyes else 'an admin\'s' }} approval and applied changes can be undone. <a href="/help#k8sfix">How it works</a></div>
 
 {% if results is not none %}
 <div class="card"><h2>Result</h2><table><thead><tr><th>Fix</th><th>Outcome</th></tr></thead><tbody>
@@ -33,7 +33,7 @@
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_all"> <b>Apply everything allowed automatically</b> — includes fixes marked "needs your OK". Blocked fixes are still never applied.</label>
 <label style="font-weight:500;margin-left:24px"><input type="checkbox" name="ack" value="yes"> I understand this can restart applications and remove access.</label>
 <p class="hint">Before each change InfraShield re-reads the cluster, asks the API server to validate it (dry run), applies it, checks the cluster and the workload afterwards, and reverts it automatically if something looks wrong.</p>
-<button>Request approval</button><p class="hint">Nothing changes yet. A second admin reviews and approves the request, then it can be applied.</p></div>{% endif %}
+<button>Request approval</button><p class="hint">Nothing changes yet. {{ 'A second admin' if four_eyes else 'An admin (you can approve your own)' }} reviews and approves the request, then it can be applied.</p></div>{% endif %}
 </form>
 
 <div class="card" id="access"><h2>Fix access</h2>
@@ -41,7 +41,7 @@
 {% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">{{ 'Stop using it for fixes' if c.fix_kubeconfig == c.kubeconfig else 'Remove write credential' }}</button></form>{% endif %}
 {% else %}<p>No write credential yet. The kubeconfig you added this cluster with is used <b>only for scanning</b>, so fixes do not use it, even if it is an admin kubeconfig.</p>
 {% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/use-connection"><input type="hidden" name="csrf" value="{{ csrf }}"><b>Option 1: added this cluster with an admin kubeconfig?</b><br><button>Use the same kubeconfig for fixes</button>
-<p class="hint">Quickest. Every change is still approved by a second admin, dry-run first, and can be undone. If that kubeconfig turns out to be read-only, each change is refused in the dry run and nothing is changed.</p></form>
+<p class="hint">Quickest. Every change is still approved{{ ' by a second admin' if four_eyes else '' }}, dry-run first, and can be undone. If that kubeconfig turns out to be read-only, each change is refused in the dry run and nothing is changed.</p></form>
 <b>Option 2 (safer): upload a separate, narrow kubeconfig</b>
 <form method="post" action="/clusters/{{ c.id }}/fixkey" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="file" name="kubeconfig" required> <button>Save credential</button>

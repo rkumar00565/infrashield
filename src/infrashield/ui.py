@@ -10,7 +10,7 @@ Security model (internal tool):
   * the UI never accepts a password, private key text, or a free-text key path: it uses keys it generated
     (.infrashield/keys) and kubeconfigs uploaded into .infrashield/kubeconfigs (0600).
   * host keys are only pinned after the user confirms the fingerprint, which is re-fetched and compared.
-  * fixing uses the same hash-pinned, four-eyes plans as the CLI; the creator cannot approve their own plan.
+  * fixing uses the same hash-pinned plans as the CLI; four-eyes (creator cannot approve) only with --four-eyes.
 """
 from __future__ import annotations
 
@@ -236,6 +236,7 @@ class IPOrTrustedHost(LoggedTrustedHost):
 
 
 def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self_approve: bool = False, secure_cookies: bool = False, any_ip: bool = False) -> FastAPI:
+    env.globals["four_eyes"] = not allow_self_approve
     db_path = Path(db_path)
     state = db_path.parent
     keydir, kubedir = state / "keys", state / "kubeconfigs"
@@ -1082,7 +1083,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 results = k8sfix.apply(ops, st, cid, user, todo, fresh, on_step=lambda i, n, p, r: (
                     log.progress(i, n, p.title), log.line(f"{i}/{n} {p.title}: {r.status} {r.message}")) if r else (
                     log.progress(i - 1, n, p.title), log.line(f"{i}/{n} working on: {p.title}")))
-                st.update_k8s_request(rid, "applied", note=f"{sum(r.status == 'applied' for r in results)}/{len(results)} applied")
+                n_ok = sum(r.status == "applied" for r in results)
+                st.update_k8s_request(rid, "applied" if n_ok else "not applied", note=f"{n_ok}/{len(results)} applied")
             except Exception:
                 st.update_k8s_request(rid, "approved")
                 raise

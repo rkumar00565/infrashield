@@ -659,3 +659,35 @@ def test_action_needed_lists_server_and_k8s_requests(env):
     post(b, rq + "/approve")
     assert "Approved: ready to apply" in a.get("/plans").text         # approved request now waits to be applied
     assert "action-needed" not in client("vic").get("/plans").text    # viewers cannot act
+
+
+def test_admin_can_approve_own_fix_by_default_in_cli_mode(tmp_path, monkeypatch):
+    db = tmp_path / "state" / "t.db"
+    s = Store(db)
+    tok = ui.add_user(s, "alice")
+    app = ui.create_app(db, allow_self_approve=True)                   # what `ui serve` does unless --four-eyes
+    a = TestClient(app, base_url="http://localhost", follow_redirects=False)
+    assert a.post("/login", data={"token": tok}).status_code == 303
+    sid = seed_scan(db)
+    url = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"]
+    page = a.get(url).text
+    assert "Approve and apply now" in page and "another admin must approve" not in page and "four-eyes" not in page
+    pid = url.rsplit("/", 1)[1]
+    post(a, f"/plans/{pid}/approve")
+    assert Store(db).get_plan(pid)["status"] == "approved" and Store(db).get_plan(pid)["approved_by"] == "alice"
+    assert "you can approve your own" in a.get("/plans").text
+    ui.create_app(db)                                                  # restore the four-eyes default for later tests
+
+
+def test_cli_serve_defaults_to_self_approve(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from infrashield import cli
+    seen = {}
+    monkeypatch.setattr(ui, "create_app", lambda db, names, **kw: seen.update(kw) or object())
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    db = str(tmp_path / "t.db")
+    ui.add_user(Store(db), "alice")
+    assert CliRunner().invoke(cli.app, ["ui", "serve", "--db", db]).exit_code == 0
+    assert seen["allow_self_approve"] is True
+    assert CliRunner().invoke(cli.app, ["ui", "serve", "--db", db, "--four-eyes"]).exit_code == 0
+    assert seen["allow_self_approve"] is False

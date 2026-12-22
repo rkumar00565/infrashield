@@ -19,7 +19,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
    git clone git@github.com:rkumar00565/infrashield.git && cd infrashield
    uv venv && uv pip install -e ".[dev]"
    uv run infrashield ui add-user alice      # prints your sign-in token: copy it, it is shown once
-   uv run infrashield ui add-user bob        # a second admin (fixes need two different people)
+   uv run infrashield ui add-user bob        # optional second admin (needed only with --four-eyes)
    uv run infrashield ui serve               # open http://127.0.0.1:8800
    ```
 2. **Sign in** with the token. Open **SSH keys** and press the button to create the keys InfraShield uses instead of passwords.
@@ -32,7 +32,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
    *If the server cannot reach InfraShield* (a firewall, for example): run it as `sudo INFRASHIELD_BUNDLE=/tmp/bundle.json sh infrashield-setup.sh -y`, copy `/tmp/bundle.json` to a machine that can reach InfraShield and send it as shown in section 10c.
 4. **Scan.** Open **Manage hosts** or **Manage Kubernetes** and press *Scan*. The page refreshes by itself.
 5. **Read the results.** Start with *critical* and *high*. The **Overview** page shows the whole picture.
-6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. One admin requests, a different admin approves (*Approve and apply now* starts it at once with a live progress bar and console; *Approve only* waits for *Apply*). Everything can be undone or is rolled back if a check fails.
+6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. An admin requests and approves (with `ui serve --four-eyes`, a different admin must approve) (*Approve and apply now* starts it at once with a live progress bar and console; *Approve only* waits for *Apply*). Everything can be undone or is rolled back if a check fails.
 
 **Words used in the app**
 | Word | Meaning |
@@ -45,7 +45,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 | Host key / pinning | The server's identity card. InfraShield remembers it so nobody can pretend to be your server |
 | Token | A secret code that proves who you are. Shown once, so copy it |
 | Read-only kubeconfig | A key file that lets InfraShield look at a cluster but not change it |
-| Four-eyes | The person who asks for a fix cannot be the person who approves it |
+| Four-eyes | Optional (`ui serve --four-eyes`): the person who asks for a fix cannot approve it. Off by default |
 
 **Something went wrong?** See *Help & guide → Troubleshooting* inside the app.
 
@@ -93,7 +93,7 @@ It prints the addresses to use, for example `https://203.0.113.10:8800`. The fir
 ## 0. Web UI (easiest way to use InfraShield)
 
 ```bash
-uv run infrashield ui add-user alice            # prints a one-time access token; repeat for a second admin (fixes need two people)
+uv run infrashield ui add-user alice            # prints a one-time access token; an admin can approve their own fixes; add --four-eyes to `ui serve` to require a second admin
 uv run infrashield ui add-user vic --role viewer  # read-only
 uv run infrashield ui serve                     # http://127.0.0.1:8800
 ```
@@ -343,7 +343,7 @@ Request modes: *ask for each fix*, *apply all safe fixes automatically*, *apply 
 fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
 (API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
 undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
-stays read-only. Four-eyes applies: an admin *requests* the fixes, a **different admin approves** (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
+stays read-only. An admin *requests* the fixes and approves them (with `--four-eyes`, a **different admin** must approve) (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
 
 ## 10c. One-command setup (enrollment)
 

@@ -8,7 +8,7 @@
 <div class="step"><div><b>Onboard</b> it once: the server owner runs a small script that creates a read-only <code>infrashield</code> account. Download it from the host's page.</div></div><br>
 <div class="step"><div><b>Pin</b> the host key and <b>test</b> the connection. Pinning proves it is really your server, not an impostor.</div></div><br>
 <div class="step"><div><b>Scan</b> from here or the host page. Results show per host with severity.</div></div><br>
-<div class="step"><div><b>Fix</b>: open a scan and choose <i>Fix vulnerabilities</i>. You preview the exact changes, a <b>second admin approves</b>, then they are applied inside the maintenance window and rolled back if a check fails. Only low-risk settings (sysctl, SSH, file permissions) can be fixed automatically.</div></div></div></div>
+<div class="step"><div><b>Fix</b>: open a scan and choose <i>Fix vulnerabilities</i>. You preview the exact changes, {{ 'a <b>second admin approves'|safe if four_eyes else '<b>you approve'|safe }}</b>, then they are applied inside the maintenance window and rolled back if a check fails. Only low-risk settings (sysctl, SSH, file permissions) can be fixed automatically.</div></div></div></div>
 
 {% if not rows %}<div class="card empty"><h2>No hosts yet</h2><p class="mut">Add your first server. It takes about two minutes.</p>{% if role == "admin" %}<a class="btn" href="/hosts/new">Add a host</a>{% endif %}</div>
 {% else %}<div class="card" style="padding:6px 18px 10px"><table><thead><tr><th>Host</th><th>Findings</th><th>Status</th><th></th></tr></thead><tbody>
