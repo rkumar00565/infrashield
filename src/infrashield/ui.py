@@ -982,14 +982,17 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         return page(request, "k8s_request.html", results=None, **req_ctx(s, get_cluster(s, cid), rid, user))
 
     @app.post("/clusters/{cid}/requests/{rid}/approve")
-    def k8s_request_approve(request: Request, cid: str, rid: int, user: str = Depends(admin)):
+    async def k8s_request_approve(request: Request, cid: str, rid: int, user: str = Depends(admin), then: str = Form("")):
         s = store()
         get_cluster(s, cid)
         try:
             k8sfix.approve_request(s, cid, rid, user, allow_self=allow_self_approve)
-            flash(request, "Approved. It is valid for 24 hours. Anyone with admin rights can now apply it.")
         except ValueError as e:
             flash(request, str(e), "err")
+            return go(f"/clusters/{cid}/requests/{rid}")
+        if then == "apply":                                         # approve and start applying: lands on the live console
+            return await k8s_request_apply(request, cid, rid, user)
+        flash(request, "Approved, nothing changed yet. It is valid for 24 hours. Press Apply now to make the changes.")
         return go(f"/clusters/{cid}/requests/{rid}")
 
     @app.post("/clusters/{cid}/requests/{rid}/reject")
@@ -1293,12 +1296,16 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                     tz=os.environ.get("INFRASHIELD_TZ", "UTC"))
 
     @app.post("/plans/{pid}/approve")
-    def plan_approve(request: Request, pid: str, user: str = Depends(admin)):
+    def plan_approve(request: Request, pid: str, user: str = Depends(admin), then: str = Form("")):
         try:
-            hardening.approve_plan(store(), pid, user, allow_self=allow_self_approve)
-            flash(request, "Approved. The approval is valid for 24 hours.")
+            p = hardening.approve_plan(store(), pid, user, allow_self=allow_self_approve)
         except ValueError as e:
             flash(request, str(e), "err")
+            return go(f"/plans/{pid}")
+        if then == "apply":                                         # approve and start applying: lands on the live console
+            return plan_apply(request, pid, user, confirm_hash=p["hash"], window="", tz="UTC", dry_run="", canary="",
+                              batch_size=3, force_window="", reason="")
+        flash(request, "Approved, nothing changed yet. The approval is valid for 24 hours. Use step 2 below to apply it.")
         return go(f"/plans/{pid}")
 
     @app.post("/plans/{pid}/apply")

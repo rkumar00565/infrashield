@@ -9,7 +9,7 @@
 {% for i in items %}<tr><td>{{ i.title }}<div class="mut small">{{ i.key }}</div></td><td>{% if i.verdict == 'safe' %}<span class="pill good">safe</span>{% else %}<span class="pill s-medium">needs OK</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 {% if role == 'admin' and results is none %}
 <div class="card row">
-{% if r.status == 'proposed' %}{% if can_approve %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve</button></form>
+{% if r.status == 'proposed' %}{% if can_approve %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}">{% if has_key %}<button name="then" value="apply">Approve and apply now</button> {% endif %}<button class="sec">Approve only</button></form>
 {% else %}<span class="mut">Waiting for another admin to approve (you requested it).</span>{% endif %}{% endif %}
 {% if r.status == 'approved' %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/apply"><input type="hidden" name="csrf" value="{{ csrf }}"><button {% if not has_key %}disabled title="Upload a write credential first"{% endif %}>Apply now</button></form>{% if not has_key %}<span class="mut">Needs a write credential: <a href="/clusters/{{ c.id }}/fix#access">Fix access</a></span>{% endif %}{% endif %}
 {% if r.status in ('proposed', 'approved') %}<form method="post" action="/clusters/{{ c.id }}/requests/{{ r.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Reject</button></form>{% endif %}

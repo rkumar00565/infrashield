@@ -204,8 +204,12 @@ def test_fix_flow_four_eyes_and_confirmation(env, monkeypatch):
     assert calls[0]["actor"] == "bob" and calls[0]["tz"] == "Asia/Kolkata" and calls[0]["dry_run"] is False
     # a viewer can look but not act
     v = client("vic")
-    assert v.get(f"/plans/{pid}").status_code == 200 and "Approve this plan" not in v.get(f"/plans/{pid}").text
+    assert v.get(f"/plans/{pid}").status_code == 200 and "Approve and apply now" not in v.get(f"/plans/{pid}").text
     assert v.post(f"/plans/{pid}/apply", data={"csrf": csrf(v)}).status_code == 403
+    # "Approve and apply now": one click approves and starts the apply job with the live console
+    r = post(b, f"/plans/{pid}/approve", then="apply")
+    assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")
+    assert "web-1: verified" in wait_job(b, r.headers["location"]) and calls[1]["expect_hash"] == full
 
 
 def test_apply_errors_surface_in_job(env):
@@ -443,10 +447,11 @@ def test_k8s_fix_flow_modes_and_safety(env):
     assert post(a, rq + "/approve").status_code == 303 and s.get_k8s_request(1)["status"] == "proposed"   # self-approval refused
     assert post(a, rq + "/apply").status_code == 303 and ops.log == []                                  # not approved yet
     b = client("bob")
-    assert post(b, rq + "/approve").status_code == 303 and s.get_k8s_request(1)["approved_by"] == "bob"
-    r = post(a, rq + "/apply")
+    assert "Approve and apply now" in b.get(rq).text
+    r = post(b, rq + "/approve", then="apply")                                                         # approve + apply in one go
+    assert s.get_k8s_request(1)["approved_by"] == "bob"
     assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")                        # runs as a job with progress + console
-    done = wait_job(a, r.headers["location"])
+    done = wait_job(b, r.headers["location"])
     assert "applied" in done and 'role="progressbar"' in done and "1/1" in done and ops.log.count(("patch", "Namespace", "empty")) == 1
     assert post(a, rq + "/apply").status_code == 303 and ops.log.count(("patch", "Namespace", "empty")) == 1   # cannot be replayed
     v = client("vic")

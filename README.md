@@ -32,7 +32,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
    *If the server cannot reach InfraShield* (a firewall, for example): run it as `sudo INFRASHIELD_BUNDLE=/tmp/bundle.json sh infrashield-setup.sh -y`, copy `/tmp/bundle.json` to a machine that can reach InfraShield and send it as shown in section 10c.
 4. **Scan.** Open **Manage hosts** or **Manage Kubernetes** and press *Scan*. The page refreshes by itself.
 5. **Read the results.** Start with *critical* and *high*. The **Overview** page shows the whole picture.
-6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. One admin requests, a different admin approves, then it is applied. Everything can be undone or is rolled back if a check fails.
+6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. One admin requests, a different admin approves (*Approve and apply now* starts it at once with a live progress bar and console; *Approve only* waits for *Apply*). Everything can be undone or is rolled back if a check fails.
 
 **Words used in the app**
 | Word | Meaning |
