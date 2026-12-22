@@ -707,3 +707,20 @@ def test_fix_preview_tick_boxes_leave_items_out(env):
     assert sorted(f"{i['asset_id']}|{i['rule_id']}" for i in body["items"]) == sorted(keep)
     r = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1")
     assert r.headers["location"] == f"/scans/{sid}"                            # nothing ticked: refused, explained
+
+
+def test_cancel_plan(env):
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    sid = seed_scan(db)
+    url = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"]
+    pid = url.rsplit("/", 1)[1]
+    assert "Cancel this plan" in a.get(url).text and pid in b.get("/plans").text.split("Server fix plans")[0]
+    post(a, f"/plans/{pid}/cancel")
+    assert Store(db).get_plan(pid)["status"] == "cancelled"
+    assert pid not in b.get("/plans").text.split("Server fix plans")[0]                 # gone from Action needed
+    page = a.get(url).text
+    assert "Cancel this plan" not in page and "Approve and apply now" not in page
+    post(b, f"/plans/{pid}/approve")
+    assert Store(db).get_plan(pid)["status"] == "cancelled"                              # cannot be revived
+    assert client("vic").post(f"/plans/{pid}/cancel", data={"csrf": csrf(client("vic"))}).status_code == 403

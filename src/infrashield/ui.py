@@ -1390,6 +1390,20 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         flash(request, "Approved, nothing changed yet. The approval is valid for 24 hours. Use step 2 below to apply it.")
         return go(f"/plans/{pid}")
 
+    @app.post("/plans/{pid}/cancel")
+    def plan_cancel(request: Request, pid: str, user: str = Depends(admin)):
+        s = store()
+        p = s.get_plan(pid)
+        if not p:
+            raise HTTPException(404, "unknown plan")
+        if p["status"] not in ("proposed", "approved"):
+            flash(request, f"{pid} is {p['status']}; only a plan that has not run yet can be cancelled.", "err")
+        else:
+            s.set_plan_status(pid, "cancelled")
+            s.audit(user, "plan.cancel", pid)
+            flash(request, f"{pid} cancelled. Nothing was changed on any server.")
+        return go(f"/plans/{pid}")
+
     @app.post("/plans/{pid}/apply")
     def plan_apply(request: Request, pid: str, user: str = Depends(admin), confirm_hash: str = Form(""), window: str = Form(""),
                    tz: str = Form("UTC"), dry_run: str = Form(""), canary: str = Form(""), batch_size: int = Form(3),
