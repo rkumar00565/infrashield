@@ -1088,16 +1088,27 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             log.line(f"Applying {len(todo)} change(s) to {cid}; each is checked, dry-run, verified and reverted on failure")
             try:
                 results = k8sfix.apply(ops, st, cid, user, todo, fresh, on_step=lambda i, n, p, r: (
-                    log.progress(i, n, p.title), log.line(f"{i}/{n} {p.title}: {r.status} {r.message}")) if r else (
+                    log.progress(i, n, p.title), log.line(f"{i}/{n} {p.title}: {r.status} {str(r.message).split(chr(10))[0]}")) if r else (
                     log.progress(i - 1, n, p.title), log.line(f"{i}/{n} working on: {p.title}")))
                 n_ok = sum(r.status == "applied" for r in results)
                 st.update_k8s_request(rid, "applied" if n_ok else "not applied", note=f"{n_ok}/{len(results)} applied")
             except Exception:
                 st.update_k8s_request(rid, "approved")
                 raise
+            forbidden = False
             for r in results:
-                if r.status in BAD:
-                    log.problem(f"{r.title}: {r.status} {r.message}")
+                msg = str(r.message)
+                if "403" in msg or "Forbidden" in msg:
+                    forbidden = True
+                    log.problem(f"{r.title}: refused by the cluster (403 Forbidden); nothing changed")
+                elif r.status in BAD:
+                    log.problem(f"{r.title}: {r.status} {_short(msg)}")
+            if results and not any(r.status == "applied" for r in results):
+                if not forbidden:
+                    log.problem("no change was applied")
+                if forbidden:
+                    log.line("WHAT TO DO: the fix kubeconfig is not allowed to change the cluster (it is read-only). "
+                             "On the Fix page, under Fix access, upload a kubeconfig that can edit the cluster, then press Fix now again.")
             log.line(f"{sum(r.status == 'applied' for r in results)} applied, {sum(r.status != 'applied' for r in results)} skipped/reverted. "
                      "Undo is on the Fix page.")
             if any(r.status == "applied" for r in results):

@@ -582,6 +582,26 @@ def test_k8s_apply_without_write_credential_explains_in_console(env):
     assert "Not ready to apply" in b.get(rq).text and "disabled" not in b.get(rq).text.split("Apply now")[0][-80:]
 
 
+def test_k8s_apply_refused_403_is_failed_with_hint(env, monkeypatch):
+    from types import SimpleNamespace
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield import k8sfix
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    s = Store(db)
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc), fix_kubeconfig=str(kc)))
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: FakeOps()
+    monkeypatch.setattr(k8sfix, "apply", lambda *a, **k: [SimpleNamespace(
+        status="skipped", title="Add labels", message="dry run rejected: (403)\nReason: Forbidden")])
+    rq = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"]).headers["location"]
+    out = wait_job(b, post(b, rq + "/approve", then="apply").headers["location"])
+    assert ">failed<" in out and "403 Forbidden" in out and "WHAT TO DO" in out and "HTTPHeaderDict" not in out
+
+
 def test_use_connection_kubeconfig_for_fixes(env):
     from test_k8sfix import FACTS, FakeOps
     from infrashield.models import Cluster
