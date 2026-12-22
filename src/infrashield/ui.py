@@ -1337,6 +1337,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 batch_size=max(1, min(batch_size, 20)), canary=canary.strip() or None, on_event=log))
             for r in reports:
                 (log.problem if r.status in BAD else log.line)(f"{r.asset_id}: {r.status} {r.detail}")
+                if "PermissionDenied" in (r.detail or "") or "Permission denied" in (r.detail or ""):
+                    log.line(f"    WHAT TO DO: fix access is turned off on {r.asset_id}, so InfraShield cannot log in to change it. "
+                             "On that server run: sudo sh infrashield-onboard.sh enable-remediation (turn it off again "
+                             "afterwards with disable-remediation), then press Apply again. Nothing was changed.")
                 for i in r.items:
                     log.line(f"    {i.rule_id}: {i.status} {i.detail}")
             return f"/plans/{pid}"
