@@ -32,7 +32,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
    *If the server cannot reach InfraShield* (a firewall, for example): run it as `sudo INFRASHIELD_BUNDLE=/tmp/bundle.json sh infrashield-setup.sh -y`, copy `/tmp/bundle.json` to a machine that can reach InfraShield and send it as shown in section 10c.
 4. **Scan.** Open **Manage hosts** or **Manage Kubernetes** and press *Scan*. The page refreshes by itself.
 5. **Read the results.** Start with *critical* and *high*. The **Overview** page shows the whole picture.
-6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. An admin requests and approves (with `ui serve --four-eyes`, a different admin must approve) (*Approve and apply now* starts it at once with a live progress bar and console; *Approve only* waits for *Apply*). Everything can be undone or is rolled back if a check fails.
+6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. Untick anything you want to leave out, create the plan, then press **Approve and apply now**. A live progress bar and console show every step. When the fix is done, InfraShield scans again by itself and opens the new results. Everything can be undone or is rolled back if a check fails. Details: *Fixing in the web UI* below.
 
 **Words used in the app**
 | Word | Meaning |
@@ -103,9 +103,9 @@ In the browser: sign in with the token, then
 2. **Manage hosts / Manage Kubernetes**: each has its own guide, status table and Scan / Results / Fix buttons. **Add host**: address and name (or paste many). The page walks you through: download the onboarding script for the server owner, fetch and **confirm the host-key fingerprint**, test the connection, scan.
 3. **Add Kubernetes**: download the read-only RBAC manifest, upload a kubeconfig (stored 0600; exec plugins and insecure TLS are rejected).
 4. **Scan** from the dashboard (everything, a group, or one host/cluster); results, HTML/PDF/CSV, and "compare with previous scan" are one click.
-5. **Fix vulnerabilities**: preview the automatic fixes, create a plan, a *different* admin approves it, then apply (maintenance window, canary host, type the plan hash to confirm, dry-run option) with automatic rollback. Rollback is also a button. Hosts and clusters can be deleted from their page or the dashboard (type the name to confirm; history is kept; a host in an open fix plan cannot be deleted).
+5. **Fix vulnerabilities**: preview the automatic fixes, untick what you want to leave out, create a plan, approve it and apply it, with automatic rollback (see *Fixing in the web UI* below). Rollback is also a button. Hosts and clusters can be deleted from their page or the dashboard (type the name to confirm; history is kept; a host in an open fix plan cannot be deleted).
 
-Security: the server binds to 127.0.0.1 only. For team access use an SSH tunnel (`ssh -L 8800:127.0.0.1:8800 operator-box`) or a TLS reverse proxy plus `--allow-host your.name`; it has no TLS of its own. Tokens are stored hashed, sessions are signed HttpOnly/SameSite=Strict cookies with CSRF tokens, there is no JavaScript, and the UI never accepts passwords, private-key text or free-text key paths. Viewers cannot change anything. Admins manage users on the **Users** page (create, reset token, change role, delete); tokens are shown once, role changes and deletions apply to live sessions immediately, and you cannot delete or demote yourself or the last admin. The **Audit** page (admins) shows who did what: filter by user, action prefix or text, page back through history, download CSV. The UI can't edit or delete audit entries. The UI runs everything the CLI does, with the signed-in user recorded in the audit log (this makes four-eyes approval real). Limits: running jobs live in memory (a server restart forgets their progress page, not the results); only the built-in fixes can be applied, manual items are listed as "manual".
+Security: the server binds to 127.0.0.1 only. For team access use an SSH tunnel (`ssh -L 8800:127.0.0.1:8800 operator-box`), a TLS reverse proxy plus `--allow-host your.name`, or `--host 0.0.0.0 --tls-self-signed` (see *Open the UI by the server's IP address*). Tokens are stored hashed, sessions are signed HttpOnly/SameSite=Strict cookies with CSRF tokens, there is no JavaScript, and the UI never accepts passwords, private-key text or free-text key paths. Viewers cannot change anything. Admins manage users on the **Users** page (create, reset token, change role, delete); tokens are shown once, role changes and deletions apply to live sessions immediately, and you cannot delete or demote yourself or the last admin. The **Audit** page (admins) shows who did what: filter by user, action prefix or text, page back through history, download CSV. The UI can't edit or delete audit entries. The UI runs everything the CLI does, with the signed-in user recorded in the audit log (this is what makes approvals, and the optional four-eyes rule, meaningful). Limits: running jobs live in memory (a server restart forgets their progress page, not the results); only the built-in fixes can be applied, manual items are listed as "manual".
 
 ## 1. Install (operator machine)
 
@@ -304,6 +304,42 @@ Shows what is **new**, **resolved**, **persistent**, **unknown** and where **cov
 
 Add `--html compare.html` for a standalone, shareable comparison page (summary cards, then New / Resolved / Persistent / Unknown / Coverage-lost tables).
 
+### Fixing in the web UI
+
+**Approving**
+- **Who approves.** By default an admin can approve their own fixes. Start the UI with `infrashield ui serve --four-eyes` (or set `INFRASHIELD_FOUR_EYES=1`) to require a second admin. The pages and the startup message say which mode is on.
+- **Action needed.** The **Fixes** page and the **Overview** list every server plan and Kubernetes request that is waiting:
+  - *Waiting for your approval*;
+  - *Waiting for another admin*;
+  - *Approved: ready to apply*.
+
+  The side menu shows a count, for example **Fixes (2)**. Viewers do not see this list.
+
+**Choosing what to fix**
+- **Leave items out.** On the fix preview every change has an **Include** tick box. Untick what you do not want, then press **Create fix plan with the ticked changes**. A plan is locked to its exact contents once created. To change it, cancel it and create a new one.
+- **Cancel.** **Cancel this plan** removes a plan that has not run yet from *Action needed*. Nothing is changed on any server. Kubernetes requests have **Reject** for the same purpose.
+
+**Applying**
+- **Approve and apply now** approves the plan and starts it at once, outside any maintenance window. This override is recorded in the audit log.
+- **Approve only** changes nothing. Use it, then the *Apply* step, when you want a dry run, a maintenance window or a canary host.
+- **Fix access on servers.** A server must have fix access turned on (`sh infrashield-onboard.sh enable-remediation`) before a real apply, and should have it turned off afterwards (`disable-remediation`). If it is off, the console says so and gives the command.
+
+**Live console**
+- Every scan, fix, rollback and Kubernetes apply opens a job page with a progress bar and a live console.
+- The job ends as **failed**, with `PROBLEM` lines and a red box, when any of these happens:
+  - a host is unreachable;
+  - a container image cannot be scanned;
+  - a change fails or is rolled back.
+- Kubernetes **Apply now** always opens a console. If something is missing, such as write access, the console says what to do.
+
+**After applying**
+- **Rescan.** After a real apply, InfraShield scans the changed hosts or cluster again in the same job and opens the new results.
+- **Older scans.** An older scan page shows a red box, *"This is an older scan"*, with a link to the newest scan of each host or cluster. Fixes applied since then are not shown on the old page.
+- **What stays open.**
+  - Application and container-image vulnerabilities go away only after the software or image is updated.
+  - Checks marked *manual* need a person.
+  - Kubernetes Pod Security labels put in *warn/audit only* mode stay open until the listed pods are fixed.
+
 ## 10. Hardening (opt-in, separate access)
 
 Assessment stays read-only. Fixing uses a **second account and key** (`infrashield-fix`) that exists only while you enable it.
@@ -320,15 +356,15 @@ Set `fix_key_path` per asset in the inventory, then:
 ```bash
 uv run infrashield harden plan --scan SCAN-001 --as alice [--group prod --max-impact medium]
 uv run infrashield harden show PLAN-001
-uv run infrashield harden approve PLAN-001 --as bob          # four-eyes: creator cannot approve
+uv run infrashield harden approve PLAN-001 --as bob          # CLI keeps four-eyes: the creator cannot approve
 uv run infrashield harden apply PLAN-001 --hash <hash> --window 22:00-06:00 --tz Asia/Kolkata --dry-run
 uv run infrashield harden apply PLAN-001 --hash <hash> --window 22:00-06:00 --tz Asia/Kolkata
 uv run infrashield harden status PLAN-001
 uv run infrashield harden rollback PLAN-001 [--asset web-prod-01]   # needs remediation re-enabled
 ```
-How it works: 51 rules have a fix (27 sysctl, 12 sshd options, 12 file permissions; low impact by default, `--max-impact medium` adds rp_filter/ptrace/bpf/kexec). Fixes are typed actions run by one root-owned helper (`/usr/local/libexec/infrashield/apply`) with a baked-in exact-line allowlist, so the fix account can do nothing else (no Ansible: it would need broad sudo). Per host: re-check the finding, validate everything, back up, apply all-or-nothing, open fresh sessions for both accounts, re-assess, and roll back on any doubt. A canary host goes first alone, then batches; the first failure halts the rollout. Plans are hash-pinned, approved by a second person, valid 24h, and tied to the pinned host key.
+How it works: 51 rules have a fix (27 sysctl, 12 sshd options, 12 file permissions; low impact by default, `--max-impact medium` adds rp_filter/ptrace/bpf/kexec). Fixes are typed actions run by one root-owned helper (`/usr/local/libexec/infrashield/apply`) with a baked-in exact-line allowlist, so the fix account can do nothing else (no Ansible: it would need broad sudo). Per host: re-check the finding, validate everything, back up, apply all-or-nothing, open fresh sessions for both accounts, re-assess, and roll back on any doubt. A canary host goes first alone, then batches; the first failure halts the rollout. Plans are hash-pinned, approved (by a second person in the CLI and with `ui serve --four-eyes`), valid 24h, and tied to the pinned host key.
 
-Limits: not auto-fixed: PermitRootLogin, PasswordAuthentication, forwarding, firewall, packages, accounts, Kubernetes, glob SSH host-key perms. Approval identity is the local OS user (audit, not strong authentication). The helper has been tested only in a sandbox with stubbed commands, never on a real Linux host.
+Limits: not auto-fixed: PermitRootLogin, PasswordAuthentication, forwarding, firewall, packages, accounts, Kubernetes, glob SSH host-key perms. Approval identity is the local OS user (audit, not strong authentication). The helper has been used on a real Rocky Linux 9 host running k3s (sysctl, sshd and file-permission fixes, verified by a rescan); test it on one host before a fleet.
 
 ## 10b. Kubernetes fixes (safe by design)
 
@@ -342,8 +378,10 @@ is advice only.
 Request modes: *ask for each fix*, *apply all safe fixes automatically*, *apply everything allowed* (needs a tick; blocked
 fixes are never applied). Before each change the cluster is re-read, validated with a server-side dry run, applied, checked
 (API reachable, rollout healthy) and reverted automatically on failure. Every change stores its previous state and can be
-undone from the same page. Applying needs a separate **write** kubeconfig uploaded under *Fix access*; the scan credential
-stays read-only. An admin *requests* the fixes and approves them (with `--four-eyes`, a **different admin** must approve) (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
+undone from the same page. Applying needs write access, set under *Fix access*: either press **Use the same kubeconfig for fixes**
+(when you added the cluster with an admin kubeconfig; quickest) or upload a separate, narrow write kubeconfig (safer).
+The kubeconfig a cluster is added with is otherwise only used for scanning, so even an admin one is ignored for fixes
+until you choose one of these. An admin *requests* the fixes and approves them (with `--four-eyes`, a **different admin** must approve) (valid 24 hours, pinned to the exact list by hash), then an admin applies. Nothing is changed at request time. Not covered: CLI access.
 
 ## 10c. One-command setup (enrollment)
 
@@ -431,7 +469,7 @@ Known noise: IP forwarding and kubelet/etcd port rules fire on legitimate Kubern
 
 ## Not built yet
 
-Hardening/remediation engine, web dashboard, XLSX import, PDF/CSV/SARIF export, scheduling. See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
+XLSX import and SARIF export. Hardening, the web dashboard, PDF/CSV export and scheduled scans are built (sections above). See `InfraShield_Master_Architecture_and_Development_Plan.md` for the full design.
 
 ## Project layout
 
