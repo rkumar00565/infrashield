@@ -54,22 +54,28 @@ async def scan_cluster(cluster: Cluster, rules) -> HostResult:
     return HostResult(cluster.id, True, findings=found, inventory=appinv.cluster_inventory(facts, found))
 
 
-async def scan_clusters(clusters: list[Cluster], rules, concurrency: int = 3) -> list[HostResult]:
+async def scan_clusters(clusters: list[Cluster], rules, concurrency: int = 3, on_done=None) -> list[HostResult]:
     sem = asyncio.Semaphore(concurrency)
 
     async def one(c: Cluster) -> HostResult:
         async with sem:
-            return await scan_cluster(c, rules)
+            r = await scan_cluster(c, rules)
+            if on_done:
+                on_done(r)
+            return r
 
     return await asyncio.gather(*(one(c) for c in clusters))
 
 
-async def scan_all(assets: list[Asset], rules, concurrency: int = 10, tools: tuple[str, ...] = ()) -> list[HostResult]:
+async def scan_all(assets: list[Asset], rules, concurrency: int = 10, tools: tuple[str, ...] = (), on_done=None) -> list[HostResult]:
     sem = asyncio.Semaphore(concurrency)
 
     async def one(a: Asset) -> HostResult:
         async with sem:
-            return await scan_asset(a, rules, tools)
+            r = await scan_asset(a, rules, tools)
+            if on_done:
+                on_done(r)
+            return r
 
     return await asyncio.gather(*(one(a) for a in assets))
 

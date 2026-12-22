@@ -345,7 +345,7 @@ def _record(store: Store, plan_id: str, r: HostReport) -> None:
 
 async def apply_plan(store: Store, plan_id: str, executor, *, actor: str, expect_hash: str, window: str | None = None,
                      tz: str = "UTC", force_window: bool = False, reason: str = "", dry_run: bool = False,
-                     batch_size: int = 3, canary: str | None = None, now: datetime | None = None) -> list[HostReport]:
+                     batch_size: int = 3, canary: str | None = None, now: datetime | None = None, on_event=None) -> list[HostReport]:
     now = now or datetime.now(timezone.utc)
     p = _actor_check(store, plan_id)
     body = json.loads(p["body"])
@@ -382,11 +382,22 @@ async def apply_plan(store: Store, plan_id: str, executor, *, actor: str, expect
     reports: list[HostReport] = []
     locks: dict[str, asyncio.Lock] = {a: asyncio.Lock() for a in order}
 
+    if on_event is not None:
+        on_event.line(("DRY RUN: " if dry_run else "") + f"{len(body['items'])} change(s) on {len(order)} host(s); canary host first, then batches of {batch_size}")
+        on_event.progress(0, len(order), "starting")
+    finished = [0]
+
     async def one(aid: str) -> HostReport:
+        if on_event is not None:
+            on_event.line(f"{aid}: applying {len(by_asset[aid])} change(s): " + ", ".join(i["rule_id"] for i in by_asset[aid]))
         async with locks[aid]:
             r = await _apply_host(store, plan_id, inv[aid], by_asset[aid], executor, dry_run)
         if not dry_run:
             _record(store, plan_id, r)
+        finished[0] += 1
+        if on_event is not None:
+            on_event.line(f"{aid}: {r.status} {r.detail}")
+            on_event.progress(finished[0], len(order), aid)
         return r
 
     halted = False
@@ -410,7 +421,7 @@ async def apply_plan(store: Store, plan_id: str, executor, *, actor: str, expect
     return reports
 
 
-async def rollback_plan(store: Store, plan_id: str, executor, *, actor: str, asset_id: str | None = None) -> list[HostReport]:
+async def rollback_plan(store: Store, plan_id: str, executor, *, actor: str, asset_id: str | None = None, on_event=None) -> list[HostReport]:
     p = _actor_check(store, plan_id)
     inv = {a.id: a for a in store.list_assets()}
     jobs = {}
@@ -420,7 +431,12 @@ async def rollback_plan(store: Store, plan_id: str, executor, *, actor: str, ass
     if not jobs:
         raise ValueError("no applied (verified) jobs to roll back for this selection")
     out = []
-    for aid, job in sorted(jobs.items()):
+    if on_event is not None:
+        on_event.line(f"Rolling back {len(jobs)} host(s)")
+        on_event.progress(0, len(jobs), "starting")
+    for n, (aid, job) in enumerate(sorted(jobs.items()), 1):
+        if on_event is not None:
+            on_event.line(f"{aid}: rolling back job {job}")
         rep = HostReport(aid, "failed", job_id=job)
         try:
             async with executor.session(inv[aid]) as s:
@@ -432,4 +448,7 @@ async def rollback_plan(store: Store, plan_id: str, executor, *, actor: str, ass
         store.add_remediation(plan_id, aid, "*", "rolled_back" if rep.status == "rolled_back" else "rollback_failed", rep.detail, job)
         store.audit(actor, "rollback", f"{plan_id} {aid} {job} {rep.status}")
         out.append(rep)
+        if on_event is not None:
+            on_event.line(f"{aid}: {rep.status} {rep.detail}")
+            on_event.progress(n, len(jobs), aid)
     return out

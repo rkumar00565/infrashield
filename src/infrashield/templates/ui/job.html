@@ -1,4 +1,9 @@
 {% extends "base.html" %}{% block refresh %}{% if j.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
-{% block body %}<h1>{{ j.title }}</h1><p>Status: {% if j.status == 'running' %}<span class="pill">running… (page refreshes)</span>{% elif j.status == 'done' %}<span class="pill good">done</span>{% else %}<span class="pill s-critical">failed</span>{% endif %}</p>
-{% if j.log %}<pre>{{ j.log|join('\n') }}</pre>{% endif %}
+{% block body %}<h1>{{ j.title }}</h1>
+{% set pr = j.progress %}{% set pct = (100 * pr.done // pr.total) if pr else (100 if j.status == 'done' else 0) %}
+<div class="card"><div class="row"><span class="pill {{ 'good' if j.status == 'done' else ('s-critical' if j.status == 'failed' else '') }}">{% if j.status == 'running' %}running… (page refreshes){% elif j.status == 'done' %}done{% else %}failed{% endif %}</span>
+<span class="mut small">{{ elapsed }}s{% if pr %} · {{ pr.done }} of {{ pr.total }}{% if pr.label %} · {{ pr.label }}{% endif %}{% endif %}</span></div>
+<div class="prog" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ pct if pr or j.status == 'done' else 8 }}%;{% if j.status == 'failed' %}background:var(--critical){% endif %}"></i></div>
+{% if not pr and j.status == 'running' %}<p class="hint">Working… this step does not report percentages; the console below shows what is happening.</p>{% endif %}
+<div class="console" aria-label="Console output">{% for l in j.log|reverse %}<div>{{ l }}</div>{% else %}<div class="mut">waiting for output…</div>{% endfor %}</div></div>
 {% if j.status == 'done' and j.next %}<p><a class="btn" href="{{ j.next }}">Continue</a></p>{% elif j.status == 'failed' %}<p><a class="btn sec" href="{{ j.back }}">Back</a></p>{% endif %}{% endblock %}

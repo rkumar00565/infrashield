@@ -165,10 +165,10 @@ def test_scan_job_reports_and_exports(env, monkeypatch):
     db, client, tokens, app = env
     a = client("alice")
     sid = seed_scan(db)
-    monkeypatch.setattr(schedule, "execute_scan", lambda store, group, profile, tools, only=None: (sid, 0))
+    monkeypatch.setattr(schedule, "execute_scan", lambda store, group, profile, tools, only=None, on_event=None: (sid, 0))
     r = post(a, "/scan", only="web-1")
     assert r.headers["location"].startswith("/jobs/")
-    assert "Scan {} finished".format(sid) in wait_job(a, r.headers["location"])
+    assert "Scan {} saved".format(sid) in wait_job(a, r.headers["location"])
     page = a.get(f"/scans/{sid}").text
     assert "SSH-005" in page and "Fix vulnerabilities" in page
     assert a.get(f"/scans/{sid}/report.pdf").content[:5] == b"%PDF-"
@@ -445,7 +445,9 @@ def test_k8s_fix_flow_modes_and_safety(env):
     b = client("bob")
     assert post(b, rq + "/approve").status_code == 303 and s.get_k8s_request(1)["approved_by"] == "bob"
     r = post(a, rq + "/apply")
-    assert r.status_code == 200 and "applied" in r.text and ops.log.count(("patch", "Namespace", "empty")) == 1
+    assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")                        # runs as a job with progress + console
+    done = wait_job(a, r.headers["location"])
+    assert "applied" in done and 'role="progressbar"' in done and "1/1" in done and ops.log.count(("patch", "Namespace", "empty")) == 1
     assert post(a, rq + "/apply").status_code == 303 and ops.log.count(("patch", "Namespace", "empty")) == 1   # cannot be replayed
     v = client("vic")
     assert v.get("/clusters/k1/fix").status_code == 200 and "Apply this fix" not in v.get("/clusters/k1/fix").text
@@ -489,3 +491,39 @@ def test_ip_literal_hosts_only_when_enabled(tmp_path):
         c = TestClient(app, base_url="http://x", follow_redirects=False)
         assert c.get("/login", headers={"host": "203.0.113.9:8800"}).status_code == want
         assert c.get("/login", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_fix_preview_shows_taken_and_left_out(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    sid = seed_scan(db)
+    s = Store(db)
+    fx = hardening.load_fixes()
+    fixable = [r for r in ("SSH-005", "NET-002") if r in fx]
+    s.add_finding(sid, Finding(asset_id="web-1", rule_id="ZZZ-MANUAL", status=Status.FAIL, severity=Severity.HIGH, title="needs a person"))
+    page = a.get(f"/scans/{sid}/fix?max_impact=low").text
+    assert "Taken into this plan" in page and "Left out" in page
+    assert "needs a person" in page and "manual: no safe automatic fix" in page
+    for r in fixable:
+        assert f"<td>{r}</td>" in page
+
+
+def test_job_page_has_progress_and_console(env):
+    db, client, tokens, app = env
+    a = client("alice")
+    import infrashield.ui as uim
+    from infrashield import schedule as sch
+    sid = seed_scan(db)
+
+    def fake(store, group, profile, tools, only=None, on_event=None):
+        on_event.line("web-1: done, 2 failing checks")
+        on_event.progress(1, 2, "web-1")
+        return sid, 0
+    orig = sch.execute_scan
+    sch.execute_scan = fake
+    try:
+        r = post(a, "/scan", only="web-1")
+        html = wait_job(a, r.headers["location"])
+    finally:
+        sch.execute_scan = orig
+    assert 'role="progressbar"' in html and "web-1: done, 2 failing checks" in html and 'class="console"' in html

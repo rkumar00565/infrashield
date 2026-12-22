@@ -106,7 +106,7 @@ def is_due(s: dict, now: datetime) -> bool:
     return last is None or last < slot.astimezone(timezone.utc)
 
 
-def execute_scan(store: Store, group: str | None, profile: str, tools: str, only: str | None = None) -> tuple[int, int]:
+def execute_scan(store: Store, group: str | None, profile: str, tools: str, only: str | None = None, on_event=None) -> tuple[int, int]:
     """Run a scan like `infrashield scan`; returns (scan_id, count of unreachable hosts/clusters)."""
     assets, clusters = store.list_assets(group), store.list_clusters(group)
     if only:
@@ -115,9 +115,22 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
         raise ValueError("no assets or clusters match this schedule")
     tool_list = tuple(t.strip() for t in tools.split(",") if t.strip())
     rules = engine.load_rules()
-    results = asyncio.run(scanner.scan_all(assets, rules, tools=tool_list)) if assets else []
+    total, done = len(assets) + len(clusters), [0]
+
+    def finished(r) -> None:
+        done[0] += 1
+        if on_event is None:
+            return
+        n_fail = sum(f.status.value == "FAIL" for f in r.findings or [])
+        on_event.line(f"{r.asset_id}: " + (f"done, {n_fail} failing checks" if r.reachable else f"UNREACHABLE ({r.detail[:120]})"))
+        on_event.progress(done[0], total, r.asset_id)
+
+    if on_event is not None:
+        on_event.line(f"Scanning {len(assets)} host(s) and {len(clusters)} cluster(s)" + (f" with {tools}" if tools else "") + "; read-only")
+        on_event.progress(0, total, "connecting")
+    results = asyncio.run(scanner.scan_all(assets, rules, tools=tool_list, on_done=finished)) if assets else []
     if clusters:
-        results += asyncio.run(scanner.scan_clusters(clusters, rules))
+        results += asyncio.run(scanner.scan_clusters(clusters, rules, on_done=finished))
     return scanner.persist(store, profile, results, tool_list), sum(1 for r in results if not r.reachable)
 
 

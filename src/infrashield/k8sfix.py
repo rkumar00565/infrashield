@@ -425,12 +425,16 @@ class Result:
     change_id: int | None = None
 
 
-def apply(ops, store, cluster_id: str, actor: str, proposals: list[Proposal], fresh: dict[str, Proposal]) -> list[Result]:
+def apply(ops, store, cluster_id: str, actor: str, proposals: list[Proposal], fresh: dict[str, Proposal], on_step=None) -> list[Result]:
     """Apply already-selected proposals. `fresh` is the re-analysis done just now (gate 2)."""
     results: list[Result] = []
     if not ops.api_ok():
         return [Result(p.key, p.title, "skipped", "cluster API not reachable; nothing changed") for p in proposals]
-    for p in proposals:
+    for idx, p in enumerate(proposals, 1):
+        if on_step:
+            if idx > 1:
+                on_step(idx - 1, len(proposals), proposals[idx - 2], results[-1])
+            on_step(idx, len(proposals), p, None)
         f = fresh.get(p.key)
         if f is None or f.verdict == BLOCKED or f.op != p.op:
             why = "no longer needed" if f is None else "the situation changed: " + (f.reasons[0] if f.reasons else "now blocked")
@@ -468,6 +472,8 @@ def apply(ops, store, cluster_id: str, actor: str, proposals: list[Proposal], fr
                                       f"{msg}. Reverted automatically." if not err else f"{msg}. AUTOMATIC REVERT FAILED: {err}", cid))
         except Exception as e:  # noqa: BLE001
             results.append(Result(p.key, p.title, "failed", f"{type(e).__name__}: {str(e)[:200]}"))
+    if on_step and proposals and results:
+        on_step(len(proposals), len(proposals), proposals[-1], results[-1])
     return results
 
 

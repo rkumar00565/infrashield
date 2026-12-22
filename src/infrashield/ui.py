@@ -133,6 +133,20 @@ def _parse_lines(text: str) -> inventory.ImportResult:
 
 
 # ---------------------------------------------------------------- background jobs
+class JobLog(list):
+    """The list a background job appends console lines to; also carries a progress bar."""
+
+    def __init__(self, job: dict):
+        super().__init__()
+        self.job = job
+
+    def line(self, text: str) -> None:
+        self.append(f"[{time.strftime('%H:%M:%S')}] {text}")
+
+    def progress(self, done: int, total: int, label: str = "") -> None:
+        self.job["progress"] = {"done": done, "total": max(total, 1), "label": label}
+
+
 class Jobs:
     def __init__(self):
         self.items: dict[str, dict] = {}
@@ -140,7 +154,9 @@ class Jobs:
 
     def start(self, title: str, user: str, fn, back: str = "/") -> str:
         jid = secrets.token_hex(6)
-        job = {"id": jid, "title": title, "user": user, "status": "running", "log": [], "next": None, "back": back, "started": time.time()}
+        job = {"id": jid, "title": title, "user": user, "status": "running", "next": None, "back": back,
+               "started": time.time(), "progress": None, "ended": None}
+        job["log"] = JobLog(job)
         with self.lock:
             self.items[jid] = job
             for old in sorted(self.items, key=lambda k: self.items[k]["started"])[:-100]:
@@ -148,11 +164,16 @@ class Jobs:
 
         def run():
             try:
+                job["log"].line("started")
                 job["next"] = fn(job["log"])
+                if job["progress"]:
+                    job["progress"]["done"] = job["progress"]["total"]
                 job["status"] = "done"
+                job["log"].line("finished")
             except Exception as e:  # shown to the operator; never crashes the server
-                job["log"].append(f"{type(e).__name__}: {e}")
+                job["log"].line(f"FAILED {type(e).__name__}: {e}")
                 job["status"] = "failed"
+            job["ended"] = time.time()
         threading.Thread(target=run, daemon=True).start()
         return jid
 
@@ -897,14 +918,27 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             ops = app.state.k8s_ops(c)
             s.update_k8s_request(rid, "applying")
             s.audit(user, "k8s.fix.start", f"{cid} #{rid} n={len(todo)}")
-            results = await asyncio.to_thread(lambda: k8sfix.apply(ops, Store(db_path), cid, user, todo, fresh))   # own connection per thread
-            s.update_k8s_request(rid, "applied", note=f"{sum(r.status == 'applied' for r in results)}/{len(results)} applied")
         except Exception as e:  # noqa: BLE001
             if s.get_k8s_request(rid)["status"] == "applying":
                 s.update_k8s_request(rid, "approved")
             flash(request, f"Stopped before changing anything: {_short(e)}", "err")
             return go(f"/clusters/{cid}/requests/{rid}")
-        return page(request, "k8s_request.html", results=results, **req_ctx(s, c, rid, user))
+
+        def work(log):
+            st = Store(db_path)                                    # own connection per thread
+            log.line(f"Applying {len(todo)} change(s) to {cid}; each is checked, dry-run, verified and reverted on failure")
+            try:
+                results = k8sfix.apply(ops, st, cid, user, todo, fresh, on_step=lambda i, n, p, r: (
+                    log.progress(i, n, p.title), log.line(f"{i}/{n} {p.title}: {r.status} {r.message}")) if r else (
+                    log.progress(i - 1, n, p.title), log.line(f"{i}/{n} working on: {p.title}")))
+                st.update_k8s_request(rid, "applied", note=f"{sum(r.status == 'applied' for r in results)}/{len(results)} applied")
+            except Exception:
+                st.update_k8s_request(rid, "approved")
+                raise
+            log.line(f"{sum(r.status == 'applied' for r in results)} applied, {sum(r.status != 'applied' for r in results)} skipped/reverted. "
+                     "Undo is on the Fix page.")
+            return f"/clusters/{cid}/requests/{rid}"
+        return go(f"/jobs/{jobs.start(f'Apply request #{rid} to {cid}', user, work, back=f'/clusters/{cid}/requests/{rid}')}")
 
     @app.post("/clusters/{cid}/fixkey")
     async def k8s_fixkey(request: Request, cid: str, user: str = Depends(admin), kubeconfig: UploadFile = File(...)):
@@ -971,9 +1005,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
         def work(log):
             st = Store(db_path)
-            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "trivy" if apps else "", only or None)
+            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "trivy" if apps else "", only or None,
+                                                  on_event=log)
             st.audit(user, "scan.ui", f"scan {sid} {label}")
-            log.append(f"Scan {sid} finished" + (f"; {down} unreachable" if down else ""))
+            log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))
             return f"/scans/{sid}"
         return go(f"/jobs/{jobs.start(f'Scan {label}', user, work)}")
 
@@ -982,7 +1017,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         j = jobs.items.get(jid)
         if not j:
             raise HTTPException(404, "unknown or expired job")
-        return page(request, "job.html", j=j)
+        return page(request, "job.html", j=j, elapsed=int((j["ended"] or time.time()) - j["started"]))
 
     @app.get("/scans")
     def scans_page(request: Request, user: str = Depends(viewer)):
@@ -1094,7 +1129,36 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         per_host: dict[str, int] = {}
         for i in body["items"]:
             per_host[i["asset_id"]] = per_host.get(i["asset_id"], 0) + 1
-        return page(request, "fix_preview.html", sid=sid, body=body, warnings=warnings, per_host=per_host, max_impact=max_impact,
+        taken = {(i["asset_id"], i["rule_id"]) for i in body["items"]}
+        fixes = hardening.load_fixes()
+        left, sev_taken = [], {k: 0 for k in SEV}
+        hostids = {a.id for a in s.list_assets()}
+        clusters = {c.id for c in s.list_clusters()}
+        for f in s.findings(sid):
+            if f.status != Status.FAIL:
+                continue
+            if (f.asset_id, f.rule_id) in taken:
+                sev_taken[f.severity.value] += 1
+                continue
+            fx = fixes.get(f.rule_id)
+            if f.asset_id in clusters:
+                why = "Kubernetes: use the cluster fix page"
+            elif f.asset_id not in hostids:
+                why = "host no longer in inventory"
+            elif not fx:
+                why = "manual: no safe automatic fix"
+            elif hardening.IMPACT_ORDER[fx.impact] > hardening.IMPACT_ORDER[max_impact]:
+                why = f"impact {fx.impact} is above your limit ({max_impact})"
+            elif hardening.SEV_ORDER.index(f.severity.value) > hardening.SEV_ORDER.index(min_severity):
+                why = f"severity {f.severity.value} is below your minimum"
+            elif group:
+                why = "outside the chosen group or host not ready (key not pinned / fix key missing)"
+            else:
+                why = "host not ready for fixing (key not pinned or fix key missing)"
+            left.append({"f": f, "why": why})
+        left.sort(key=lambda x: (SEV.index(x["f"].severity.value), x["f"].asset_id, x["f"].rule_id))
+        return page(request, "fix_preview.html", sid=sid, body=body, left=left[:200], left_total=len(left), sev_taken=sev_taken,
+                    cluster_ids=sorted(clusters & {h["asset_id"] for h in s.scan_hosts(sid)}), warnings=warnings, per_host=per_host, max_impact=max_impact,
                     min_severity=min_severity, group=group, hash=hardening.canonical_hash(body) if body["items"] else "")
 
     @app.post("/scans/{sid}/fix")
@@ -1121,7 +1185,9 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         if not p:
             raise HTTPException(404, "unknown plan")
         body = json.loads(p["body"])
-        return page(request, "plan.html", p=p, body=body, items=body["items"], rem=s.remediations(pid),
+        rem = s.remediations(pid)
+        status_of = {(r["asset_id"], r["rule_id"]): r["status"] for r in rem}
+        return page(request, "plan.html", p=p, body=body, items=body["items"], rem=rem, status_of=status_of,
                     can_approve=(p["created_by"] != user or allow_self_approve) and p["status"] in ("proposed", "approved"),
                     tz=os.environ.get("INFRASHIELD_TZ", "UTC"))
 
@@ -1147,11 +1213,11 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             reports = asyncio.run(hardening.apply_plan(
                 st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, expect_hash=confirm_hash.strip(), window=window.strip() or None,
                 tz=tz.strip() or "UTC", force_window=bool(force_window), reason=reason.strip(), dry_run=bool(dry_run),
-                batch_size=max(1, min(batch_size, 20)), canary=canary.strip() or None))
+                batch_size=max(1, min(batch_size, 20)), canary=canary.strip() or None, on_event=log))
             for r in reports:
-                log.append(f"{r.asset_id}: {r.status} {r.detail}")
+                log.line(f"{r.asset_id}: {r.status} {r.detail}")
                 for i in r.items:
-                    log.append(f"    {i.rule_id}: {i.status} {i.detail}")
+                    log.line(f"    {i.rule_id}: {i.status} {i.detail}")
             return f"/plans/{pid}"
         return go(f"/jobs/{jobs.start(('Dry run ' if dry_run else 'Apply ') + pid, user, work, back=f'/plans/{pid}')}")
 
@@ -1159,8 +1225,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     def plan_rollback(request: Request, pid: str, user: str = Depends(admin), asset: str = Form("")):
         def work(log):
             st = Store(db_path)
-            for r in asyncio.run(hardening.rollback_plan(st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, asset_id=asset or None)):
-                log.append(f"{r.asset_id}: {r.status} {r.detail}")
+            for r in asyncio.run(hardening.rollback_plan(st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, asset_id=asset or None, on_event=log)):
+                log.line(f"{r.asset_id}: {r.status} {r.detail}")
             return f"/plans/{pid}"
         return go(f"/jobs/{jobs.start('Rollback ' + pid, user, work, back=f'/plans/{pid}')}")
 
