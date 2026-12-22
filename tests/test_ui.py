@@ -557,3 +557,26 @@ def test_scan_job_fails_when_a_host_is_unreachable(env, monkeypatch):
     out = wait_job(a, post(a, "/scan", only="down-1").headers["location"])
     assert ">failed<" in out and "PROBLEM down-1: UNREACHABLE, not scanned (connection refused)" in out
     assert "1 problem(s)" in out and "Continue" in out                                   # results page still reachable
+
+
+def test_k8s_apply_without_write_credential_explains_in_console(env):
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    s = Store(db)
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
+    ops = FakeOps()
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: ops
+    rq = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"]).headers["location"]
+    page = b.get(rq).text
+    assert "Approve and apply now" in page                                   # offered even before the credential exists
+    r = post(b, rq + "/approve", then="apply")
+    assert r.headers["location"].startswith("/jobs/")                        # never a silent no-op: always a console
+    out = wait_job(b, r.headers["location"])
+    assert ">failed<" in out and "no write credential" in out and "Fix access" in out and ops.log == []
+    assert s.get_k8s_request(1)["status"] == "approved"                      # approval kept; apply again after upload
+    assert "Not ready to apply" in b.get(rq).text and "disabled" not in b.get(rq).text.split("Apply now")[0][-80:]

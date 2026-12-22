@@ -1017,26 +1017,28 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     @app.post("/clusters/{cid}/requests/{rid}/apply")
     async def k8s_request_apply(request: Request, cid: str, rid: int, user: str = Depends(admin)):
-        s = store()
-        c = get_cluster(s, cid)
-        if not c.fix_kubeconfig:
-            flash(request, "Fixing needs a write credential. Upload it on the Fix page first.", "err")
-            return go(f"/clusters/{cid}/requests/{rid}")
-        try:
-            todo = k8sfix.approved_items(s, cid, rid)
-            props = analysis(s, c)
-            fresh = {p.key: p for p in props}
-            ops = app.state.k8s_ops(c)
-            s.update_k8s_request(rid, "applying")
-            s.audit(user, "k8s.fix.start", f"{cid} #{rid} n={len(todo)}")
-        except Exception as e:  # noqa: BLE001
-            if s.get_k8s_request(rid)["status"] == "applying":
-                s.update_k8s_request(rid, "approved")
-            flash(request, f"Stopped before changing anything: {_short(e)}", "err")
-            return go(f"/clusters/{cid}/requests/{rid}")
+        get_cluster(store(), cid)
 
-        def work(log):
+        def work(log):                                             # every outcome, even "cannot start", shows in the console
             st = Store(db_path)                                    # own connection per thread
+            c = get_cluster(st, cid)
+            back = f"/clusters/{cid}/requests/{rid}"
+            if not c.fix_kubeconfig:
+                log.problem("this cluster has no write credential, so InfraShield cannot change it. Nothing was changed.")
+                log.line(f"    WHAT TO DO: open the Fix page (/clusters/{cid}/fix#access), upload a kubeconfig with write access "
+                         "under 'Fix access' (the scan credential is read-only on purpose), then press Apply now again. "
+                         "The approval stays valid for 24 hours.")
+                return back
+            log.line(f"Checking request #{rid}: approval, and re-reading the cluster so every change is judged on its current state")
+            try:
+                todo = k8sfix.approved_items(st, cid, rid)
+                fresh = {p.key: p for p in analysis(st, c)}
+                ops = app.state.k8s_ops(c)
+            except Exception as e:  # noqa: BLE001
+                log.problem(f"stopped before changing anything: {_short(e)}")
+                return back
+            st.update_k8s_request(rid, "applying")
+            st.audit(user, "k8s.fix.start", f"{cid} #{rid} n={len(todo)}")
             log.line(f"Applying {len(todo)} change(s) to {cid}; each is checked, dry-run, verified and reverted on failure")
             try:
                 results = k8sfix.apply(ops, st, cid, user, todo, fresh, on_step=lambda i, n, p, r: (
@@ -1051,7 +1053,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                     log.problem(f"{r.title}: {r.status} {r.message}")
             log.line(f"{sum(r.status == 'applied' for r in results)} applied, {sum(r.status != 'applied' for r in results)} skipped/reverted. "
                      "Undo is on the Fix page.")
-            return f"/clusters/{cid}/requests/{rid}"
+            return back
         return go(f"/jobs/{jobs.start(f'Apply request #{rid} to {cid}', user, work, back=f'/clusters/{cid}/requests/{rid}')}")
 
     @app.post("/clusters/{cid}/fixkey")
