@@ -367,16 +367,24 @@ run the script with `INFRASHIELD_BUNDLE=/tmp/bundle.json`. It does everything ex
 file (mode 0600, holds the read-only Kubernetes token). Copy it to a machine that can reach InfraShield and submit it with the
 script's one-time token: `curl -H 'Authorization: Bearer <token>' --data-binary @bundle.json https://shield/api/enroll`; then delete the file.
 
-### Scan tools (Trivy, Lynis): installed for you, only if you say yes
+### Scan tools: brought in for the scan, removed afterwards
 
-Application vulnerability scanning needs **Trivy** on the server. The one-command setup can install it:
+You do not need to install Trivy. When a scan needs it, the helper on the server does this:
 
-- Interactive run: the script asks *"Also install the application vulnerability scanner (Trivy)?"*
-- Unattended: `INFRASHIELD_TOOLS=trivy sudo -E sh setup.sh -y` (use `trivy,lynis` for both).
-- In the web UI: tick the box on the **One-command setup** page and the script has it built in.
-- Already onboarded? Run `sudo INFRASHIELD_TOOLS=trivy sh infrashield-onboard.sh install-tools`.
+1. Downloads a pinned Trivy release (v0.77.0) from github.com into a private temporary folder under `/var/tmp`.
+2. Checks the download against a SHA-256 checksum that is built into InfraShield. If the checksum does not match, the scan stops.
+3. Runs the scan.
+4. Deletes the folder, both the program and its vulnerability database, even if the scan fails.
 
-It is installed from Trivy's official signed package repository (dnf/yum or apt) and needs internet on that server. Nothing is installed unless you opt in. Then use **Scan with applications** on the Applications page.
+The server needs outbound HTTPS to github.com and ghcr.io. Nothing stays installed.
+
+**Optional permanent install, for faster scans.** A permanent install skips the download each time. Use any one of these:
+
+- Answer yes to the setup prompt.
+- Run unattended: `INFRASHIELD_TOOLS=trivy sudo -E sh setup.sh -y`.
+- Tick the box on the **One-command setup** page.
+
+If Trivy is installed, InfraShield uses it. To remove the permanent install again, run `sudo sh infrashield-onboard.sh remove-tools`. This removes the packages, the repository files and the cache.
 
 **Container images in Kubernetes.** On a cluster page, press **Scan container images**. InfraShield connects to each of the cluster's nodes that is added as a host (matched by node IP or name) and runs the fixed `run-trivy-images` helper there. The helper lists the node's images with `crictl` and scans each one from the node's containerd, so no registry credentials are needed. If containerd no longer holds an image's layers, it reads that image from its public registry. Results show per image (with CVEs, filter and skip) and per pod. Nodes onboarded before this feature need the onboarding script re-run to get the new helper.
 

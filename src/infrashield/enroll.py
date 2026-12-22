@@ -317,7 +317,7 @@ say "[1/3] Creating the read-only host access..."
 sh "$TMP/onboard.sh" install >/dev/null
 say "      done."
 if [ -z "${INFRASHIELD_TOOLS+x}" ] && [ "$YES" != 1 ] && [ -r /dev/tty ]; then
-  printf 'Also install the application vulnerability scanner (Trivy) from its official package repository? [y/N] ' > /dev/tty
+  printf 'Vulnerability scans download Trivy temporarily and delete it afterwards. Install it permanently instead (faster scans)? [y/N] ' > /dev/tty
   read -r tans < /dev/tty
   case "$tans" in y|Y|yes|YES) INFRASHIELD_TOOLS=trivy ;; *) INFRASHIELD_TOOLS="" ;; esac
 fi

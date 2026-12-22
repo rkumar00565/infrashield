@@ -119,3 +119,54 @@ def test_scan_images_button(env, monkeypatch):
     assert seen == {"tools": "trivy-images", "only": "node1"} and "/clusters/k1/images" in done
     v = client("vic")
     assert v.post("/clusters/k1/scan-images", data={"csrf": csrf(v)}).status_code == 403
+
+
+def _bootstrap_run(tmp_path, payload: bytes, good_sum: bool):
+    """Run the temporary-Trivy bootstrap with a fake download (no network) and a fake 'trivy'."""
+    import hashlib
+    import io
+    import os
+    import shutil
+    import tarfile
+    if not shutil.which("sha256sum"):
+        import pytest
+        pytest.skip("needs sha256sum (Linux coreutils)")
+    tgz = tmp_path / "t.tgz"
+    with tarfile.open(tgz, "w:gz") as tf:
+        info = tarfile.TarInfo("trivy")
+        info.size, info.mode = len(payload), 0o755
+        tf.addfile(info, io.BytesIO(payload))
+    real = hashlib.sha256(tgz.read_bytes()).hexdigest()
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "curl").write_text(f'#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\ncp {tgz} "$2"\n')
+    (bin_ / "curl").chmod(0o755)
+    for tool in ("sha256sum", "tar", "mktemp", "rm", "uname", "cat", "sh"):
+        os.symlink(shutil.which(tool), bin_ / tool)
+    body = onboarding.TRIVY_BOOTSTRAP.replace("/var/tmp/infrashield-trivy", str(tmp_path / "w"))
+    for s in onboarding.TRIVY_SHA256.values():
+        body = body.replace(s, real if good_sum else "0" * 64)
+    body = body.replace("PATH=/usr/local/sbin", f"PATH={bin_}:/nonexistent", 1) + '"$TRIVY" $CACHE\necho "W=$W"\n'
+    return subprocess.run(["sh", "-c", body], capture_output=True, text=True, env={"PATH": str(bin_)})
+
+
+def test_temporary_trivy_used_then_deleted(tmp_path):
+    r = _bootstrap_run(tmp_path, b"#!/bin/sh\necho fake-trivy \"$@\"\n", good_sum=True)
+    assert r.returncode == 0, r.stderr
+    assert "fake-trivy --cache-dir" in r.stdout and "temporary Trivy" in r.stderr
+    w = r.stdout.split("W=")[1].strip()
+    import os
+    assert w and not os.path.exists(w)                                    # program + database folder removed
+
+
+def test_temporary_trivy_refuses_bad_checksum(tmp_path):
+    r = _bootstrap_run(tmp_path, b"#!/bin/sh\necho evil\n", good_sum=False)
+    assert r.returncode == 4 and "checksum mismatch" in r.stderr and "evil" not in r.stdout
+    import glob
+    assert not glob.glob(str(tmp_path / "w") + "*")                       # nothing left behind
+
+
+def test_remove_tools_mode_present():
+    s = onboarding.render_script("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeytestkeytestkeytestkeytestkey1234 t")
+    assert 'remove-tools' in s and "rm -rf /root/.cache/trivy" in s
+    assert subprocess.run(["sh", "-n", "-c", s], capture_output=True).returncode == 0

@@ -181,7 +181,8 @@ async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
     if tool not in ADAPTERS:
         raise ValueError(f"unknown tool '{tool}'")
     try:
-        if not await _available(conn, "trivy" if tool == "trivy-images" else tool):
+        # Trivy need not be installed: the helpers then use a temporary, checksum-verified copy and delete it after.
+        if tool == "lynis" and not await _available(conn, tool):
             return [_gap(asset, tool, "not installed on host")]
         cmd, parser = ADAPTERS[tool]
         r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT)

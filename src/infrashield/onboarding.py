@@ -26,6 +26,33 @@ TRIVY_TEMPLATE = ('{{- range . }}{{- $t := .Target }}{{- range .Vulnerabilities 
                   'TRIVY{{"\\t"}}{{ .VulnerabilityID }}{{"\\t"}}{{ .PkgName }}{{"\\t"}}{{ .InstalledVersion }}{{"\\t"}}'
                   '{{ .FixedVersion }}{{"\\t"}}{{ .Severity }}{{"\\t"}}{{ if .PkgPath }}/{{ .PkgPath }}{{ else }}{{ $t }}{{ end }}{{"\\t"}}{{ .PrimaryURL }}{{"\\t"}}'
                   '{{ .Title | replace "\\n" " " | replace "\\t" " " | trunc 200 }}{{"\\n"}}{{ end }}{{ end }}')
+# Temporary Trivy: when Trivy is not installed, each scan downloads a pinned, checksum-verified release into a
+# private temporary folder, runs it with its database in that folder, and deletes everything when it finishes.
+TRIVY_VERSION = "0.77.0"
+TRIVY_SHA256 = {"Linux-64bit": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6",
+                "Linux-ARM64": "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"}
+TRIVY_BOOTSTRAP = (
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/lib/rancher/rke2/bin\n"
+    "W=$(mktemp -d /var/tmp/infrashield-trivy.XXXXXX)\n"
+    "trap 'rm -rf \"$W\"' EXIT INT TERM HUP\n"
+    "CACHE=''\n"
+    "if command -v trivy >/dev/null 2>&1; then\n"
+    "  TRIVY=$(command -v trivy)\n"
+    "else\n"
+    "  case \"$(uname -m)\" in\n"
+    "    x86_64|amd64) A=Linux-64bit; SUM=" + TRIVY_SHA256["Linux-64bit"] + " ;;\n"
+    "    aarch64|arm64) A=Linux-ARM64; SUM=" + TRIVY_SHA256["Linux-ARM64"] + " ;;\n"
+    "    *) echo \"ERROR temporary Trivy: unsupported CPU $(uname -m)\" >&2; exit 4 ;;\n"
+    "  esac\n"
+    "  U=https://github.com/aquasecurity/trivy/releases/download/v" + TRIVY_VERSION + "/trivy_" + TRIVY_VERSION + "_$A.tar.gz\n"
+    "  { command -v curl >/dev/null 2>&1 && curl -fsSL --retry 2 -o \"$W/t.tgz\" \"$U\"; } || wget -q -O \"$W/t.tgz\" \"$U\" "
+    "|| { echo 'ERROR temporary Trivy: download failed (does this server reach github.com?)' >&2; exit 4; }\n"
+    "  echo \"$SUM  $W/t.tgz\" | sha256sum -c - >/dev/null 2>&1 || { echo 'ERROR temporary Trivy: checksum mismatch, not used' >&2; exit 4; }\n"
+    "  tar -xzf \"$W/t.tgz\" -C \"$W\" trivy && rm -f \"$W/t.tgz\"\n"
+    "  TRIVY=\"$W/trivy\"; CACHE=\"--cache-dir $W/cache\"\n"
+    "  echo 'INFO using a temporary Trivy " + TRIVY_VERSION + "; it and its database are deleted when this scan ends' >&2\n"
+    "fi\n"
+)
 HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
@@ -57,7 +84,7 @@ HELPERS = {
     # credentials). Takes no input: the image list comes from the node's own crictl. One IMAGE line per image,
     # then that image's TRIVY lines; IMAGEFAIL if one image could not be scanned.
     "run-trivy-images": (
-        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/lib/rancher/rke2/bin\n"
+        TRIVY_BOOTSTRAP +
         "SOCK=''\n"
         "for s in /run/k3s/containerd/containerd.sock /run/containerd/containerd.sock; do\n"
         "  if [ -S \"$s\" ]; then SOCK=$s; break; fi\n"
@@ -65,13 +92,13 @@ HELPERS = {
         "if [ -z \"$SOCK\" ]; then echo 'no containerd socket on this node' >&2; exit 3; fi\n"
         "command -v crictl >/dev/null 2>&1 || { echo 'crictl not found on this node' >&2; exit 3; }\n"
         "export CONTAINERD_ADDRESS=\"$SOCK\" CONTAINERD_NAMESPACE=k8s.io\n"
-        "trivy image --download-db-only --db-repository " + TRIVY_DB_REPOS + " >/dev/null 2>&1 || true\n"
+        "\"$TRIVY\" image $CACHE --download-db-only --db-repository " + TRIVY_DB_REPOS + " >/dev/null 2>&1 || true\n"
         "crictl --runtime-endpoint \"unix://$SOCK\" images 2>/dev/null | awk 'NR>1 && $2!=\"<none>\" {print $1\":\"$2}' | sort -u |\n"
         "while read -r img; do\n"
         "  printf 'IMAGE\\t%s\\n' \"$img\"\n"
         "  # local layers first; if containerd no longer holds them, read the image from its (public) registry\n"
         "  for src in containerd remote; do\n"
-        "    if trivy image --image-src $src --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-db-update "
+        "    if \"$TRIVY\" image $CACHE --image-src $src --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-db-update "
         "--java-db-repository " + TRIVY_JAVA_DB_REPOS + " --format template --template '" + TRIVY_TEMPLATE + "' \"$img\" </dev/null 2>/dev/null; then\n"
         "      continue 2\n"
         "    fi\n"
@@ -80,10 +107,10 @@ HELPERS = {
         "done"
     ),
     # Compact output: one tab-separated line per vulnerability (a full JSON report of a busy server is tens of MB).
-    "run-trivy": ("out=$(mktemp); trap 'rm -f \"$out\"' EXIT\n"
+    "run-trivy": (TRIVY_BOOTSTRAP + "out=\"$W/out\"\n"
                   "# files on a live server can vanish while Trivy walks the disk: retry a few times\n"
                   "for try in 1 2 3; do\n"
-                  "  if trivy rootfs --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-dirs " + TRIVY_SKIP_DIRS
+                  "  if \"$TRIVY\" rootfs $CACHE --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-dirs " + TRIVY_SKIP_DIRS
                   + " --format template --template '"
                   + TRIVY_TEMPLATE + "' --db-repository " + TRIVY_DB_REPOS + " --java-db-repository " + TRIVY_JAVA_DB_REPOS + " / > \"$out\"; then cat \"$out\"; exit 0; fi\n"
                   "  sleep 3\ndone\nexit 1"),
@@ -197,7 +224,8 @@ revoke_all() {{
 }}
 
 install_tools() {{
-  # Optional scanners, installed from the vendors' signed package repositories. Names: trivy lynis (INFRASHIELD_TOOLS, default trivy).
+  # Optional and not needed for Trivy: without it each scan uses a temporary copy that is deleted afterwards.
+  # Installing permanently only makes scans faster. Names: trivy lynis (INFRASHIELD_TOOLS, default trivy). Undo: remove-tools.
   WANT="${{INFRASHIELD_TOOLS:-trivy}}"
   [ "$(id -u)" -eq 0 ] || {{ echo "run as root" >&2; exit 1; }}
   for tool in $(printf '%s' "$WANT" | tr ',' ' '); do
@@ -233,7 +261,19 @@ TRIVYREPO
   done
 }}
 
+remove_tools() {{
+  # Undo install-tools: remove the scanners and everything they downloaded.
+  [ "$(id -u)" -eq 0 ] || {{ echo "run as root" >&2; exit 1; }}
+  if command -v dnf >/dev/null 2>&1; then dnf -y remove trivy lynis >/dev/null 2>&1 || true
+  elif command -v yum >/dev/null 2>&1; then yum -y remove trivy lynis >/dev/null 2>&1 || true
+  elif command -v apt-get >/dev/null 2>&1; then apt-get remove -y trivy lynis >/dev/null 2>&1 || true; fi
+  rm -f /etc/yum.repos.d/trivy.repo /etc/apt/sources.list.d/trivy.list /usr/share/keyrings/trivy.gpg
+  rm -rf /root/.cache/trivy /var/tmp/infrashield-trivy.*
+  command -v trivy >/dev/null 2>&1 && echo "trivy is still on PATH: $(command -v trivy) (not installed by InfraShield?)" || echo "scan tools removed"
+}}
+
 if [ "$MODE" = install-tools ]; then install_tools; exit $?; fi
+if [ "$MODE" = remove-tools ]; then remove_tools; exit $?; fi
 
 case "$MODE" in
   install) install_all ;;
