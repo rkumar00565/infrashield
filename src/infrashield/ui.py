@@ -671,7 +671,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     @app.post("/enroll/new")
     def enroll_new(request: Request, user: str = Depends(admin), server_url: str = Form(""), label: str = Form(""),
-                   environment: str = Form("unknown"), groups: str = Form(""), minutes: int = Form(60)):
+                   environment: str = Form("unknown"), groups: str = Form(""), minutes: int = Form(60), tools: str = Form("")):
         pub = _read(keydir / "id_ed25519.pub")
         if not pub:
             flash(request, "Create the SSH keys first (SSH keys page).", "err")
@@ -680,7 +680,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             url = enroll._check_url(server_url)
             minutes = max(5, min(int(minutes), 24 * 60))
             token = secrets.token_urlsafe(32)
-            script = enroll.render_setup_script(pub, url, token)
+            script = enroll.render_setup_script(pub, url, token, "trivy" if tools else "")
             s = store()
             s.add_enroll_token(_hash(token), label.strip()[:60], environment.strip()[:30] or "unknown",
                                ",".join(g.strip() for g in groups.split(",") if g.strip())[:100], user, minutes)

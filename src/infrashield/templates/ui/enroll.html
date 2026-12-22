@@ -23,6 +23,7 @@
 <div class="row"><div><label for="e">Environment</label><input id="e" name="environment" value="production" size="14"></div>
 <div><label for="g">Groups</label><input id="g" name="groups" placeholder="web, eu" size="18"></div>
 <div><label for="m">Valid for (minutes)</label><input id="m" name="minutes" type="number" value="60" min="5" max="1440" style="width:90px"></div></div>
+<label style="font-weight:400;margin-top:10px"><input type="checkbox" name="tools" value="1" style="width:auto"> Also install the application vulnerability scanner (Trivy) on the server. It is installed from Trivy's official signed package repository and needs internet access on that server.</label>
 <p><button {% if not keys_ready %}disabled{% endif %}>Generate setup script</button></p></form></div>
 
 <div class="card"><h2>What the script does</h2>

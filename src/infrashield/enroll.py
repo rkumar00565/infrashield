@@ -41,7 +41,7 @@ def _check_url(url: str) -> str:
     return url
 
 
-def render_setup_script(pubkey: str, server_url: str, token: str) -> str:
+def render_setup_script(pubkey: str, server_url: str, token: str, tools: str = "") -> str:
     """The full script an admin copies to the target. Embeds the onboarding script and the read-only RBAC."""
     url = _check_url(server_url)
     if not re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", token):
@@ -49,7 +49,10 @@ def render_setup_script(pubkey: str, server_url: str, token: str) -> str:
     onboard = onboarding.render_script(pubkey)
     for marker in ("INFRASHIELD_ONBOARD_EOF", "INFRASHIELD_RBAC_EOF"):
         assert marker not in onboard and marker not in onboarding.K8S_RBAC
-    return (SCRIPT.replace("@@ENROLL_URL@@", url).replace("@@TOKEN@@", token)
+    if not re.fullmatch(r"(trivy|lynis)(,(trivy|lynis))*|", tools):
+        raise ValueError("bad tools")
+    script = SCRIPT.replace("TOKEN_HOURS=", f'INFRASHIELD_TOOLS="${{INFRASHIELD_TOOLS-{tools}}}"\n' + "TOKEN_HOURS=", 1) if tools else SCRIPT
+    return (script.replace("@@ENROLL_URL@@", url).replace("@@TOKEN@@", token)
             .replace("@@ONBOARD@@", onboard.rstrip("\n")).replace("@@RBAC@@", onboarding.K8S_RBAC.rstrip("\n")))
 
 
@@ -313,6 +316,15 @@ INFRASHIELD_ONBOARD_EOF
 say "[1/3] Creating the read-only host access..."
 sh "$TMP/onboard.sh" install >/dev/null
 say "      done."
+if [ -z "${INFRASHIELD_TOOLS+x}" ] && [ "$YES" != 1 ] && [ -r /dev/tty ]; then
+  printf 'Also install the application vulnerability scanner (Trivy) from its official package repository? [y/N] ' > /dev/tty
+  read -r tans < /dev/tty
+  case "$tans" in y|Y|yes|YES) INFRASHIELD_TOOLS=trivy ;; *) INFRASHIELD_TOOLS="" ;; esac
+fi
+if [ -n "${INFRASHIELD_TOOLS:-}" ]; then
+  say "      Installing scan tools ($INFRASHIELD_TOOLS)..."
+  INFRASHIELD_TOOLS="$INFRASHIELD_TOOLS" sh "$TMP/onboard.sh" install-tools || say "      Tool install failed; the host is still enrolled. You can retry: sh onboard.sh install-tools"
+fi
 
 # ---- 2. kubernetes
 KUBE_JSON="null"

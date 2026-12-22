@@ -212,3 +212,17 @@ def test_offline_bundle_mode_writes_file_and_sends_nothing(env, tmp_path):
     assert token not in out.read_text()                                        # the bundle never contains the enrollment token
     assert s.get_asset("web-01") is None and s.db.execute("SELECT used_at FROM enroll_tokens").fetchone()["used_at"] is None
     assert enroll_call(c, token, hl, **{k: body[k] for k in ("hostname", "address", "port", "host_keys")}).status_code == 200   # and it can be submitted later
+
+
+def test_tools_install_step():
+    import subprocess
+    from infrashield import enroll
+    s = enroll.render_setup_script("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeytestkeytestkeytestkeytestkey1234 t", "https://x.example", "a" * 40, "trivy")
+    assert 'INFRASHIELD_TOOLS="${INFRASHIELD_TOOLS-trivy}"' in s and "install-tools" in s and "trivy-repo" in s
+    assert "INFRASHIELD_TOOLS=" not in enroll.render_setup_script("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeytestkeytestkeytestkeytestkey1234 t", "https://x.example", "a" * 40).split("TOKEN_HOURS")[0]
+    import pytest
+    with pytest.raises(ValueError):
+        enroll.render_setup_script("k", "https://x.example", "a" * 40, "trivy;rm -rf /")
+    from infrashield import onboarding
+    sh = onboarding.render_script("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeytestkeytestkeytestkeytestkey1234 t")
+    assert subprocess.run(["sh", "-n", "-c", sh], capture_output=True).returncode == 0

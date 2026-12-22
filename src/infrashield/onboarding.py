@@ -148,6 +148,45 @@ revoke_all() {{
   echo "Access revoked. The account '$USER_NAME' remains locked; remove with userdel if desired."
 }}
 
+install_tools() {{
+  # Optional scanners, installed from the vendors' signed package repositories. Names: trivy lynis (INFRASHIELD_TOOLS, default trivy).
+  WANT="${{INFRASHIELD_TOOLS:-trivy}}"
+  [ "$(id -u)" -eq 0 ] || {{ echo "run as root" >&2; exit 1; }}
+  for tool in $(printf '%s' "$WANT" | tr ',' ' '); do
+    case "$tool" in
+      trivy)
+        if command -v trivy >/dev/null 2>&1; then echo "trivy: already installed"; continue; fi
+        if command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+          cat > /etc/yum.repos.d/trivy.repo <<'TRIVYREPO'
+[trivy]
+name=Trivy repository
+baseurl=https://aquasecurity.github.io/trivy-repo/rpm/releases/$releasever/$basearch/
+gpgcheck=1
+enabled=1
+gpgkey=https://aquasecurity.github.io/trivy-repo/rpm/public.key
+TRIVYREPO
+          (command -v dnf >/dev/null 2>&1 && dnf -y install trivy) || yum -y install trivy
+        elif command -v apt-get >/dev/null 2>&1; then
+          apt-get install -y curl gnupg >/dev/null
+          curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor -o /usr/share/keyrings/trivy.gpg
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" > /etc/apt/sources.list.d/trivy.list
+          apt-get update >/dev/null && apt-get install -y trivy
+        else
+          echo "trivy: no supported package manager (dnf/yum/apt); install it yourself" >&2; continue
+        fi
+        trivy image --download-db-only >/dev/null 2>&1 || echo "trivy: installed; the first scan will download its database (needs internet)"
+        echo "trivy: installed" ;;
+      lynis)
+        if command -v lynis >/dev/null 2>&1; then echo "lynis: already installed"; continue; fi
+        (command -v dnf >/dev/null 2>&1 && dnf -y install lynis) || (command -v apt-get >/dev/null 2>&1 && apt-get install -y lynis) \
+          || echo "lynis: could not install (on RHEL-like systems enable EPEL first)" >&2 ;;
+      *) echo "unknown tool '$tool' (known: trivy lynis)" >&2 ;;
+    esac
+  done
+}}
+
+if [ "$MODE" = install-tools ]; then install_tools; exit $?; fi
+
 case "$MODE" in
   install) install_all ;;
   revoke) revoke_all ;;

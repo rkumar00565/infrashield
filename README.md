@@ -49,6 +49,25 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 
 **Something went wrong?** See *Help & guide → Troubleshooting* inside the app.
 
+## What it looks like
+
+Screenshots use demo data (fake hosts `web1` and `k1`), not a real environment.
+
+**Overview**: every host and cluster, riskiest first, with a "Get started" checklist.
+![Overview](docs/screenshots/overview.png)
+
+**Scan results**: each row says which host or Kubernetes cluster it belongs to; filter by target; skip what you accept.
+![Scan results](docs/screenshots/scan-results.png)
+
+**Applications**: what runs on each server and its known vulnerabilities (show-only, skippable).
+![Applications](docs/screenshots/applications.png)
+
+**Kubernetes cluster**: nodes, pods (risky ones first), images and threats.
+![Kubernetes](docs/screenshots/kubernetes.png)
+
+**Host page**: services and open ports; offers to add the cluster when the host is a Kubernetes master.
+![Host](docs/screenshots/host.png)
+
 ## Where things run
 
 | Machine | What runs there |
@@ -336,6 +355,17 @@ Offline enrollment: if the target cannot reach InfraShield (for example `AllowTc
 run the script with `INFRASHIELD_BUNDLE=/tmp/bundle.json`. It does everything except the HTTP call and writes the data to that
 file (mode 0600, holds the read-only Kubernetes token). Copy it to a machine that can reach InfraShield and submit it with the
 script's one-time token: `curl -H 'Authorization: Bearer <token>' --data-binary @bundle.json https://shield/api/enroll`; then delete the file.
+
+### Scan tools (Trivy, Lynis): installed for you, only if you say yes
+
+Application vulnerability scanning needs **Trivy** on the server. The one-command setup can install it:
+
+- Interactive run: the script asks *"Also install the application vulnerability scanner (Trivy)?"*
+- Unattended: `INFRASHIELD_TOOLS=trivy sudo -E sh setup.sh -y` (use `trivy,lynis` for both).
+- In the web UI: tick the box on the **One-command setup** page and the script has it built in.
+- Already onboarded? Run `sudo INFRASHIELD_TOOLS=trivy sh infrashield-onboard.sh install-tools`.
+
+It is installed from Trivy's official signed package repository (dnf/yum or apt) and needs internet on that server. Nothing is installed unless you opt in. For Kubernetes, the scanner runs on the control-plane node, so it covers that node's software; scanning container images inside the cluster is not built yet. Then use **Scan with applications** on the Applications page.
 
 ## Typical first run, end to end
 
