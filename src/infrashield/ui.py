@@ -1025,8 +1025,9 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             back = f"/clusters/{cid}/requests/{rid}"
             if not c.fix_kubeconfig:
                 log.problem("this cluster has no write credential, so InfraShield cannot change it. Nothing was changed.")
-                log.line(f"    WHAT TO DO: open the Fix page (/clusters/{cid}/fix#access), upload a kubeconfig with write access "
-                         "under 'Fix access' (the scan credential is read-only on purpose), then press Apply now again. "
+                log.line(f"    WHAT TO DO: open the Fix page (/clusters/{cid}/fix#access), under 'Fix access' press "
+                         "'Use the same kubeconfig for fixes' (if you added the cluster with an admin kubeconfig) or upload a separate "
+                         "one with write access, then press Apply now again. "
                          "The approval stays valid for 24 hours.")
                 return back
             log.line(f"Checking request #{rid}: approval, and re-reading the cluster so every change is judged on its current state")
@@ -1082,13 +1083,25 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, f"Cannot save credential: {_short(e)}", "err")
         return go(f"/clusters/{cid}/fix")
 
+    @app.post("/clusters/{cid}/fixkey/use-connection")
+    def k8s_fixkey_use_connection(request: Request, cid: str, user: str = Depends(admin)):
+        """Use the kubeconfig the cluster was added with for fixes too (for when it already has write rights)."""
+        s = store()
+        c = get_cluster(s, cid)
+        c.fix_kubeconfig = c.kubeconfig
+        s.upsert_cluster(c)
+        s.audit(user, "cluster.fixkey.use_connection", cid)
+        flash(request, "Fixes will now use the kubeconfig this cluster was added with. If it is read-only, each change "
+                       "is refused in the dry run and nothing is changed. You can switch this off under Fix access.")
+        return go(f"/clusters/{cid}/fix#access")
+
     @app.post("/clusters/{cid}/fixkey/remove")
     def k8s_fixkey_remove(request: Request, cid: str, user: str = Depends(admin)):
         s = store()
         c = get_cluster(s, cid)
         if c.fix_kubeconfig:
             p = Path(c.fix_kubeconfig)
-            if p.parent == kubedir:
+            if p.parent == kubedir and str(p) != c.kubeconfig:     # never delete the scan connection's own file
                 p.unlink(missing_ok=True)
             c.fix_kubeconfig = None
             s.upsert_cluster(c)

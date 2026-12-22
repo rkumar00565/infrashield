@@ -580,3 +580,30 @@ def test_k8s_apply_without_write_credential_explains_in_console(env):
     assert ">failed<" in out and "no write credential" in out and "Fix access" in out and ops.log == []
     assert s.get_k8s_request(1)["status"] == "approved"                      # approval kept; apply again after upload
     assert "Not ready to apply" in b.get(rq).text and "disabled" not in b.get(rq).text.split("Apply now")[0][-80:]
+
+
+def test_use_connection_kubeconfig_for_fixes(env):
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    s = Store(db)
+    kc = db.parent / "kubeconfigs"
+    kc.mkdir(exist_ok=True)
+    kc = kc / "k1.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
+    ops = FakeOps()
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: ops
+    page = a.get("/clusters/k1/fix").text
+    assert "only for scanning" in page and "Use the same kubeconfig for fixes" in page
+    assert post(a, "/clusters/k1/fixkey/use-connection").status_code == 303
+    assert next(c for c in s.list_clusters() if c.id == "k1").fix_kubeconfig == str(kc)
+    assert "same kubeconfig this cluster was added with" in a.get("/clusters/k1/fix").text
+    rq = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"]).headers["location"]
+    out = wait_job(b, post(b, rq + "/approve", then="apply").headers["location"])
+    assert ops.log.count(("patch", "Namespace", "empty")) == 1 and "1 applied" in out
+    post(a, "/clusters/k1/fixkey/remove")                                     # switching off keeps the scan file
+    assert next(c for c in s.list_clusters() if c.id == "k1").fix_kubeconfig is None and kc.exists()
+    assert "cluster.fixkey.use_connection" in [r["action"] for r in s.db.execute("SELECT action FROM audit").fetchall()]

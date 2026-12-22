@@ -37,10 +37,13 @@
 </form>
 
 <div class="card" id="access"><h2>Fix access</h2>
-{% if has_key %}<p>A write credential is stored for this cluster. It is used only when you press Apply.</p>
-{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Remove write credential</button></form>{% endif %}
-{% else %}<p class="mut">No write credential yet. The read-only credential used for scanning cannot change anything, by design.</p>
-{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% if has_key %}<p>{% if c.fix_kubeconfig == c.kubeconfig %}Fixes use the <b>same kubeconfig this cluster was added with</b>.{% else %}A separate write credential is stored for this cluster.{% endif %} It is used only when you press Apply.</p>
+{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">{{ 'Stop using it for fixes' if c.fix_kubeconfig == c.kubeconfig else 'Remove write credential' }}</button></form>{% endif %}
+{% else %}<p>No write credential yet. The kubeconfig you added this cluster with is used <b>only for scanning</b>, so fixes do not use it, even if it is an admin kubeconfig.</p>
+{% if role == 'admin' %}<form method="post" action="/clusters/{{ c.id }}/fixkey/use-connection"><input type="hidden" name="csrf" value="{{ csrf }}"><b>Option 1: added this cluster with an admin kubeconfig?</b><br><button>Use the same kubeconfig for fixes</button>
+<p class="hint">Quickest. Every change is still approved by a second admin, dry-run first, and can be undone. If that kubeconfig turns out to be read-only, each change is refused in the dry run and nothing is changed.</p></form>
+<b>Option 2 (safer): upload a separate, narrow kubeconfig</b>
+<form method="post" action="/clusters/{{ c.id }}/fixkey" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="file" name="kubeconfig" required> <button>Save credential</button>
 <p class="hint">Create a dedicated, narrow account for this: it needs patch on namespaces, serviceaccounts, deployments, statefulsets and daemonsets, and delete/create on clusterrolebindings. Use a short-lived token and remove it afterwards.</p></form>{% endif %}{% endif %}</div>
 
