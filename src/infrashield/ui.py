@@ -143,8 +143,16 @@ class JobLog(list):
     def line(self, text: str) -> None:
         self.append(f"[{time.strftime('%H:%M:%S')}] {text}")
 
+    def problem(self, text: str) -> None:
+        """Log a failure that does not stop the job; the job then ends as 'failed' instead of 'done'."""
+        self.job["problems"] = self.job.get("problems", 0) + 1
+        self.line(f"PROBLEM {text}")
+
     def progress(self, done: int, total: int, label: str = "") -> None:
         self.job["progress"] = {"done": done, "total": max(total, 1), "label": label}
+
+
+BAD = ("failed", "rolled_back", "not_attempted")   # host/change outcomes that make a job end as failed
 
 
 class Jobs:
@@ -168,8 +176,9 @@ class Jobs:
                 job["next"] = fn(job["log"])
                 if job["progress"]:
                     job["progress"]["done"] = job["progress"]["total"]
-                job["status"] = "done"
-                job["log"].line("finished")
+                n = job.get("problems", 0)
+                job["status"] = "failed" if n else "done"
+                job["log"].line(f"finished with {n} problem(s): see the PROBLEM lines above" if n else "finished")
             except Exception as e:  # shown to the operator; never crashes the server
                 job["log"].line(f"FAILED {type(e).__name__}: {e}")
                 job["status"] = "failed"
@@ -1037,6 +1046,9 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             except Exception:
                 st.update_k8s_request(rid, "approved")
                 raise
+            for r in results:
+                if r.status in BAD:
+                    log.problem(f"{r.title}: {r.status} {r.message}")
             log.line(f"{sum(r.status == 'applied' for r in results)} applied, {sum(r.status != 'applied' for r in results)} skipped/reverted. "
                      "Undo is on the Fix page.")
             return f"/clusters/{cid}/requests/{rid}"
@@ -1324,7 +1336,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 tz=tz.strip() or "UTC", force_window=bool(force_window), reason=reason.strip(), dry_run=bool(dry_run),
                 batch_size=max(1, min(batch_size, 20)), canary=canary.strip() or None, on_event=log))
             for r in reports:
-                log.line(f"{r.asset_id}: {r.status} {r.detail}")
+                (log.problem if r.status in BAD else log.line)(f"{r.asset_id}: {r.status} {r.detail}")
                 for i in r.items:
                     log.line(f"    {i.rule_id}: {i.status} {i.detail}")
             return f"/plans/{pid}"
@@ -1335,7 +1347,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         def work(log):
             st = Store(db_path)
             for r in asyncio.run(hardening.rollback_plan(st, pid, hardening.SSHExecutor(engine.load_rules()), actor=user, asset_id=asset or None, on_event=log)):
-                log.line(f"{r.asset_id}: {r.status} {r.detail}")
+                (log.problem if r.status in BAD else log.line)(f"{r.asset_id}: {r.status} {r.detail}")
             return f"/plans/{pid}"
         return go(f"/jobs/{jobs.start('Rollback ' + pid, user, work, back=f'/plans/{pid}')}")
 

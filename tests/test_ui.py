@@ -206,6 +206,13 @@ def test_fix_flow_four_eyes_and_confirmation(env, monkeypatch):
     v = client("vic")
     assert v.get(f"/plans/{pid}").status_code == 200 and "Approve and apply now" not in v.get(f"/plans/{pid}").text
     assert v.post(f"/plans/{pid}/apply", data={"csrf": csrf(v)}).status_code == 403
+    # a host that fails makes the job end as "failed", with the console still shown and Continue offered
+    async def bad_apply(store, plan_id, executor, **kw):
+        return [hardening.HostReport("web-1", "failed", "ssh refused")]
+    monkeypatch.setattr(hardening, "apply_plan", bad_apply)
+    out = wait_job(b, post(b, f"/plans/{pid}/apply", confirm_hash=full[:8]).headers["location"])
+    assert ">failed<" in out and "PROBLEM web-1: failed ssh refused" in out and "1 problem(s)" in out and "Continue" in out
+    monkeypatch.setattr(hardening, "apply_plan", fake_apply)
     # "Approve and apply now": one click approves and starts the apply job with the live console
     r = post(b, f"/plans/{pid}/approve", then="apply")
     assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")
