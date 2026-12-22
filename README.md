@@ -32,7 +32,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
    *If the server cannot reach InfraShield* (a firewall, for example): run it as `sudo INFRASHIELD_BUNDLE=/tmp/bundle.json sh infrashield-setup.sh -y`, copy `/tmp/bundle.json` to a machine that can reach InfraShield and send it as shown in section 10c.
 4. **Scan.** Open **Manage hosts** or **Manage Kubernetes** and press *Scan*. The page refreshes by itself.
 5. **Read the results.** Start with *critical* and *high*. The **Overview** page shows the whole picture.
-6. **Fix.** On the host or cluster row press *Fix*. InfraShield shows exactly what it would change and warns about anything that could break an application. Untick anything you want to leave out, create the plan, then press **Approve and apply now**. A live progress bar and console show every step. When the fix is done, InfraShield scans again by itself and opens the new results. Everything can be undone or is rolled back if a check fails. Details: *Fixing in the web UI* below.
+6. **Fix.** At the top of the scan results, press **Fix servers…** or **Fix <cluster>…**. InfraShield lists exactly what it would change and warns about anything that could break an application. Untick what you want to leave out, then press **Fix now**. A live console shows every step, a failed check is rolled back automatically, and InfraShield scans again at the end so you see what is fixed. That is the whole flow: **scan, look, Fix now, watch**. *Save as a plan for later* and the approval steps are still there when you need them (see *Fixing in the web UI* below).
 
 **Words used in the app**
 | Word | Meaning |
@@ -329,6 +329,7 @@ Add `--html compare.html` for a standalone, shareable comparison page (summary c
 - **Cancel.** **Cancel this plan** removes a plan that has not run yet from *Action needed*. Nothing is changed on any server. Kubernetes requests have **Reject** for the same purpose.
 
 **Applying**
+- **Fix now** (on the fix preview and on a cluster's Fix page) creates the plan, approves it as you, applies it and rescans, all in one job with one live console. With `--four-eyes` it becomes *Save for approval* instead.
 - **Approve and apply now** approves the plan and starts it at once, outside any maintenance window. This override is recorded in the audit log.
 - **Approve only** changes nothing. Use it, then the *Apply* step, when you want a dry run, a maintenance window or a canary host.
 - **Fix access on servers.** A server must have fix access turned on (`sh infrashield-onboard.sh enable-remediation`) before a real apply, and should have it turned off afterwards (`disable-remediation`). If it is off, the console says so and gives the command.

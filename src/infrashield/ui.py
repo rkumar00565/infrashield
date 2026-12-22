@@ -1000,7 +1000,11 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         except Exception as e:  # noqa: BLE001
             flash(request, f"Could not create the request: {_short(e)}", "err")
             return go(f"/clusters/{cid}/fix")
-        flash(request, "Request created. Nothing has been changed yet: another admin must approve it.")
+        if form.get("now") and allow_self_approve:                # "Fix now": approve and apply in one live job
+            k8sfix.approve_request(s, cid, rid, user, allow_self=True)
+            return await k8s_request_apply(request, cid, rid, user)
+        flash(request, "Request created. Nothing has been changed yet: " + ("another admin must approve it." if not allow_self_approve
+                                                                           else "approve it below."))
         return go(f"/clusters/{cid}/requests/{rid}")
 
     def req_ctx(s: Store, c: Cluster, rid: int, user: str):
@@ -1219,7 +1223,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             for h in s.scan_hosts(x):
                 if h["asset_id"] in kinds and h["asset_id"] not in newer:
                     newer[h["asset_id"]] = x
-        return page(request, "scan.html", newer=newer, sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
+        auto_n = sum(1 for f in allf if f.status == Status.FAIL and kinds.get(f.asset_id) == "host" and f.rule_id in fixable
+                     and (f.asset_id, f.rule_id, f.component) not in skips)
+        k8s_fail = [h for h in hosts if h["kind"] == "cluster" and h["fails"]]
+        return page(request, "scan.html", auto_n=auto_n, k8s_fail=k8s_fail, newer=newer, sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
                     flt=status, asset=asset, show_skipped=skipped, skips=skips, kinds=kinds,
                     prev=prev[0] if prev else None)
 
@@ -1341,7 +1348,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
     @app.post("/scans/{sid}/fix")
     def fix_create(request: Request, sid: int, user: str = Depends(admin), max_impact: str = Form("low"),
                    min_severity: str = Form("info"), group: str = Form(""), picking: str = Form(""),
-                   pick: list[str] = Form([])):
+                   pick: list[str] = Form([]), now: str = Form("")):
         s = store()
         try:
             body, _ = hardening.build_plan(s, sid, group=group or None, max_impact=max_impact, min_severity=min_severity)
@@ -1356,6 +1363,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         except ValueError as e:
             flash(request, str(e), "err")
             return go(f"/scans/{sid}")
+        if now and allow_self_approve:                             # "Fix now": approve, apply, re-scan in one live job
+            return plan_approve(request, plan["id"], user, then="apply")
+        if now:
+            flash(request, f"{plan['id']} saved. Four-eyes is on, so another admin must approve it before it runs.")
         return go(f"/plans/{plan['id']}")
 
     @app.get("/plans")

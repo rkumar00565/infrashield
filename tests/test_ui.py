@@ -170,7 +170,7 @@ def test_scan_job_reports_and_exports(env, monkeypatch):
     assert r.headers["location"].startswith("/jobs/")
     assert "Scan {} saved".format(sid) in wait_job(a, r.headers["location"])
     page = a.get(f"/scans/{sid}").text
-    assert "SSH-005" in page and "Fix vulnerabilities" in page
+    assert "SSH-005" in page and "Fix servers" in page
     assert a.get(f"/scans/{sid}/report.pdf").content[:5] == b"%PDF-"
     assert a.get(f"/scans/{sid}/findings.csv").headers["content-disposition"].startswith("attachment")
     assert "<html" in a.get(f"/scans/{sid}/report.html").text
@@ -390,8 +390,8 @@ def test_viewer_does_not_see_admin_controls(env):
     v, a = client("vic"), client("alice")
     for path in ("/", f"/scans/{sid}"):
         t = v.get(path).text
-        assert "Add host" not in t and "Fix vulnerabilities" not in t and "Add Kubernetes" not in t and "No SSH keys" not in t
-    assert "Fix vulnerabilities" in a.get(f"/scans/{sid}").text and "Add host" in a.get("/").text
+        assert "Add host" not in t and "Fix servers" not in t and "Fix vulnerabilities" not in t and "Add Kubernetes" not in t and "No SSH keys" not in t
+    assert "Fix servers" in a.get(f"/scans/{sid}").text and "Add host" in a.get("/").text
 
 
 def test_scan_page_all_view_shows_result_column_failures_first(env):
@@ -724,3 +724,53 @@ def test_cancel_plan(env):
     post(b, f"/plans/{pid}/approve")
     assert Store(db).get_plan(pid)["status"] == "cancelled"                              # cannot be revived
     assert client("vic").post(f"/plans/{pid}/cancel", data={"csrf": csrf(client("vic"))}).status_code == 403
+
+
+def _self_app(tmp_path):
+    db = tmp_path / "state" / "t.db"
+    s = Store(db)
+    tok = ui.add_user(s, "alice")
+    app = ui.create_app(db, allow_self_approve=True)
+    c = TestClient(app, base_url="http://localhost", follow_redirects=False)
+    assert c.post("/login", data={"token": tok}).status_code == 303
+    return db, app, c
+
+
+def test_fix_now_server_one_click(tmp_path, monkeypatch):
+    db, app, a = _self_app(tmp_path)
+    sid = seed_scan(db)
+    scan_page = a.get(f"/scans/{sid}").text
+    assert "Fix what can be fixed automatically" in scan_page and f"/scans/{sid}/fix?max_impact=medium" in scan_page
+    assert "Fix now" in a.get(f"/scans/{sid}/fix?max_impact=medium").text
+    calls = []
+
+    async def fake_apply(store, plan_id, executor, **kw):
+        calls.append(kw)
+        return [hardening.HostReport("web-1", "verified", "", items=[hardening.ItemResult("SSH-005", "verified")])]
+    monkeypatch.setattr(hardening, "apply_plan", fake_apply)
+    monkeypatch.setattr(hardening, "SSHExecutor", lambda rules: object())
+    monkeypatch.setattr(schedule, "execute_scan", lambda store, g, p, t, only=None, on_event=None: (sid, 0))
+    r = post(a, f"/scans/{sid}/fix", max_impact="medium", min_severity="info", picking="1", pick=["web-1|SSH-005"], now="1")
+    assert r.headers["location"].startswith("/jobs/")                               # straight to the live console
+    out = wait_job(a, r.headers["location"])
+    assert "SSH-005: verified" in out and "Re-scanning web-1" in out and calls and calls[0]["force_window"] is True
+    ui.create_app(db)
+
+
+def test_fix_now_cluster_one_click(tmp_path):
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield.models import Cluster
+    db, app, a = _self_app(tmp_path)
+    s = Store(db)
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc), fix_kubeconfig=str(kc)))
+    ops = FakeOps()
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: ops
+    assert "Fix now" in a.get("/clusters/k1/fix").text
+    r = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"], now="1")
+    assert r.headers["location"].startswith("/jobs/")
+    out = wait_job(a, r.headers["location"])
+    assert ops.log.count(("patch", "Namespace", "empty")) == 1 and "1 applied" in out
+    ui.create_app(db)

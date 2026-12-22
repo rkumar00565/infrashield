@@ -33,7 +33,8 @@
 <label style="font-weight:500"><input type="radio" name="mode" value="auto_all"> <b>Apply everything allowed automatically</b> — includes fixes marked "needs your OK". Blocked fixes are still never applied.</label>
 <label style="font-weight:500;margin-left:24px"><input type="checkbox" name="ack" value="yes"> I understand this can restart applications and remove access.</label>
 <p class="hint">Before each change InfraShield re-reads the cluster, asks the API server to validate it (dry run), applies it, checks the cluster and the workload afterwards, and reverts it automatically if something looks wrong.</p>
-<button>Request approval</button><p class="hint">Nothing changes yet. {{ 'A second admin' if four_eyes else 'An admin (you can approve your own)' }} reviews and approves the request, then it can be applied.</p></div>{% endif %}
+{% if four_eyes %}<button>Request approval</button><p class="hint">Nothing changes yet. A second admin reviews and approves the request, then it can be applied.</p>
+{% else %}<button name="now" value="1">Fix now</button> <button class="sec">Save as a request for later</button><p class="hint"><b>Fix now</b> applies the chosen fixes straight away with a live console, then scans the cluster again.{% if not has_key %} <b>First set up <a href="#access">Fix access</a></b>: without write access nothing can be changed.{% endif %}</p>{% endif %}</div>{% endif %}
 </form>
 
 <div class="card" id="access"><h2>Fix access</h2>
