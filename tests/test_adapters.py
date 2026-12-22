@@ -71,3 +71,26 @@ async def test_failed_run_is_coverage_gap_and_bad_json_never_crashes(monkeypatch
 async def test_unknown_tool_rejected():
     with pytest.raises(ValueError):
         await adapters.run_adapter(None, A, "nmap")
+
+
+def test_trivy_compact_lines_dedupe_and_places():
+    from infrashield import adapters
+    from infrashield.models import Asset
+    a = Asset(id="h", host="1.2.3.4")
+    text = ("TRIVY\tCVE-2024-1\topenssl\t1.0\t1.1\tHIGH\trocky 9.7\thttps://x/1\tbad\tthing\n"
+            "TRIVY\tCVE-2024-1\topenssl\t1.0\t1.1\tHIGH\t/var/lib/containerd/x\thttps://x/1\tbad thing\n"
+            "TRIVY\tCVE-2024-2\tlodash\t4.0\t\tMEDIUM\tapp/package-lock.json\t\tproto\n"
+            "noise line\n")
+    out = adapters.parse_trivy(text, a)
+    assert [f.rule_id for f in out] == ["CVE-2024-1", "CVE-2024-2"]
+    assert out[0].severity.value == "high" and "fixed in 1.1" in out[0].actual and "+1 more places" in out[0].actual
+    assert out[1].actual.startswith("no fix available yet") and "package-lock.json" in out[1].actual
+    assert adapters.parse_trivy('{"Results": []}', a) == []
+
+
+def test_trivy_template_is_shell_safe():
+    import subprocess
+    from infrashield import onboarding
+    cmd = onboarding.HELPERS["run-trivy"]
+    assert "'" not in onboarding.TRIVY_TEMPLATE                       # it sits inside single quotes in the helper
+    assert subprocess.run(["sh", "-n", "-c", cmd], capture_output=True).returncode == 0

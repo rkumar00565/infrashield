@@ -12,6 +12,20 @@ from __future__ import annotations
 import re
 
 HELPER_DIR = "/usr/local/libexec/infrashield"
+# GitHub first: mirror.gcr.io refuses some cloud IP ranges (HTTP 403) and Trivy does not always fall back after that.
+TRIVY_DB_REPOS = "ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2"
+TRIVY_JAVA_DB_REPOS = "ghcr.io/aquasecurity/trivy-java-db:1,public.ecr.aws/aquasecurity/trivy-java-db:1,mirror.gcr.io/aquasec/trivy-java-db:1"
+# Container runtime storage changes while pods start and stop (Trivy then fails mid-walk), and it holds image layers,
+# not host software. Host scans skip it; container images need an image scanner.
+TRIVY_SKIP_DIRS = ",".join([
+    "/proc", "/sys", "/dev", "/run", "/var/lib/rancher/k3s/agent/containerd", "/var/lib/rancher/rke2/agent/containerd",
+    "/var/lib/containerd", "/var/lib/docker", "/var/lib/kubelet/pods", "/var/lib/containers",
+    "/tmp", "/var/tmp", "/var/log", "/var/cache", "/var/spool", "/var/lib/rsyslog", "/var/lib/systemd",
+])
+TRIVY_TEMPLATE = ('{{- range . }}{{- $t := .Target }}{{- range .Vulnerabilities }}'
+                  'TRIVY{{"\\t"}}{{ .VulnerabilityID }}{{"\\t"}}{{ .PkgName }}{{"\\t"}}{{ .InstalledVersion }}{{"\\t"}}'
+                  '{{ .FixedVersion }}{{"\\t"}}{{ .Severity }}{{"\\t"}}{{ if .PkgPath }}/{{ .PkgPath }}{{ else }}{{ $t }}{{ end }}{{"\\t"}}{{ .PrimaryURL }}{{"\\t"}}'
+                  '{{ .Title | replace "\\n" " " | replace "\\t" " " | trunc 200 }}{{"\\n"}}{{ end }}{{ end }}')
 HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
@@ -39,7 +53,14 @@ HELPERS = {
         "elif command -v dnf >/dev/null 2>&1; then dnf -q updateinfo list security </dev/null 2>/dev/null | grep -c '/Sec\\.' || true\n"
         "else exit 1; fi"
     ),
-    "run-trivy": "exec trivy rootfs --quiet --format json --scanners vuln --severity CRITICAL,HIGH,MEDIUM /",
+    # Compact output: one tab-separated line per vulnerability (a full JSON report of a busy server is tens of MB).
+    "run-trivy": ("out=$(mktemp); trap 'rm -f \"$out\"' EXIT\n"
+                  "# files on a live server can vanish while Trivy walks the disk: retry a few times\n"
+                  "for try in 1 2 3; do\n"
+                  "  if trivy rootfs --quiet --scanners vuln --severity CRITICAL,HIGH,MEDIUM --skip-dirs " + TRIVY_SKIP_DIRS
+                  + " --format template --template '"
+                  + TRIVY_TEMPLATE + "' --db-repository " + TRIVY_DB_REPOS + " --java-db-repository " + TRIVY_JAVA_DB_REPOS + " / > \"$out\"; then cat \"$out\"; exit 0; fi\n"
+                  "  sleep 3\ndone\nexit 1"),
 }
 
 _KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{20,} ?[A-Za-z0-9@._:+-]{0,64}$")
@@ -68,6 +89,7 @@ def render_script(pubkey: str, user: str = "infrashield", source_cidrs: str | No
     if source_cidrs is not None and not _FROM_RE.match(source_cidrs):
         raise ValueError("source restriction must be comma-separated IPs/CIDRs")
     opts = "no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty"
+    trivy_repos, trivy_java_repos = TRIVY_DB_REPOS, TRIVY_JAVA_DB_REPOS
     if source_cidrs:
         opts = f'from="{source_cidrs}",{opts}'
     helpers = "\n".join(f"write_helper {name} <<'HELPER_EOF'\n{body}\nHELPER_EOF" for name, body in HELPERS.items())
@@ -174,7 +196,7 @@ TRIVYREPO
         else
           echo "trivy: no supported package manager (dnf/yum/apt); install it yourself" >&2; continue
         fi
-        trivy image --download-db-only >/dev/null 2>&1 || echo "trivy: installed; the first scan will download its database (needs internet)"
+        {{ trivy image --download-db-only --db-repository {trivy_repos} && trivy image --download-java-db-only --java-db-repository {trivy_java_repos}; }} >/dev/null 2>&1 || echo "trivy: installed; the first scan will download its database (needs internet)"
         echo "trivy: installed" ;;
       lynis)
         if command -v lynis >/dev/null 2>&1; then echo "lynis: already installed"; continue; fi
