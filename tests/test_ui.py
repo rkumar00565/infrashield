@@ -210,6 +210,7 @@ def test_fix_flow_four_eyes_and_confirmation(env, monkeypatch):
     r = post(b, f"/plans/{pid}/approve", then="apply")
     assert r.status_code == 303 and r.headers["location"].startswith("/jobs/")
     assert "web-1: verified" in wait_job(b, r.headers["location"]) and calls[1]["expect_hash"] == full
+    assert calls[1]["force_window"] is True and "Approve and apply now" in calls[1]["reason"]   # real apply_plan needs this
 
 
 def test_apply_errors_surface_in_job(env):

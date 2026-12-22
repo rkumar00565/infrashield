@@ -1304,7 +1304,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             return go(f"/plans/{pid}")
         if then == "apply":                                         # approve and start applying: lands on the live console
             return plan_apply(request, pid, user, confirm_hash=p["hash"], window="", tz="UTC", dry_run="", canary="",
-                              batch_size=3, force_window="", reason="")
+                              batch_size=3, force_window="yes",
+                              reason=f"approved and applied now by {user} (Approve and apply now)")
         flash(request, "Approved, nothing changed yet. The approval is valid for 24 hours. Use step 2 below to apply it.")
         return go(f"/plans/{pid}")
 
