@@ -600,6 +600,7 @@ def test_k8s_apply_refused_403_is_failed_with_hint(env, monkeypatch):
     rq = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"]).headers["location"]
     out = wait_job(b, post(b, rq + "/approve", then="apply").headers["location"])
     assert ">failed<" in out and "403 Forbidden" in out and "WHAT TO DO" in out and "HTTPHeaderDict" not in out
+    assert "What to do:" in out and "upload a kubeconfig that can edit" in out.split("console")[-1]
 
 
 def test_use_connection_kubeconfig_for_fixes(env):

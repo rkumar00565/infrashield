@@ -142,10 +142,16 @@ class JobLog(list):
 
     def line(self, text: str) -> None:
         self.append(f"[{time.strftime('%H:%M:%S')}] {text}")
+        t = text.strip()
+        if t.startswith("WHAT TO DO:"):                      # shown in the failure banner, not only the console
+            todo = self.job.setdefault("todo", [])
+            if t[11:].strip() not in todo:
+                todo.append(t[11:].strip())
 
     def problem(self, text: str) -> None:
         """Log a failure that does not stop the job; the job then ends as 'failed' instead of 'done'."""
         self.job["problems"] = self.job.get("problems", 0) + 1
+        self.job.setdefault("problem_list", []).append(text)
         self.line(f"PROBLEM {text}")
 
     def progress(self, done: int, total: int, label: str = "") -> None:
