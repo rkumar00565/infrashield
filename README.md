@@ -438,6 +438,43 @@ If Trivy is installed, InfraShield uses it. To remove the permanent install agai
 
 **Container images in Kubernetes.** On a cluster page, press **Scan container images**. InfraShield connects to each of the cluster's nodes that is added as a host (matched by node IP or name) and runs the fixed `run-trivy-images` helper there. The helper lists the node's images with `crictl` and scans each one from the node's containerd, so no registry credentials are needed. If containerd no longer holds an image's layers, it reads that image from its public registry. Results show per image (with CVEs, filter and skip) and per pod. Nodes onboarded before this feature need the onboarding script re-run to get the new helper.
 
+## Updating InfraShield (and starting clean)
+
+If a change does not show up in an environment, that environment is almost always still running older code. There are three likely reasons:
+
+1. **The code there was not updated.** That machine needs `git pull`.
+2. **The dashboard was not restarted.** A running `ui serve` keeps the code it started with, even after `git pull`.
+3. **The helpers on the servers are old.** Some features live in small scripts that setup installs on each server, for example the temporary Trivy download and the container-image scan. Pulling and restarting the dashboard does not update them.
+
+**Update (keeps all hosts, scans and users):**
+
+```bash
+cd /path/to/infrashield
+git pull origin main
+git log --oneline -1          # compare with the latest commit on GitHub; the version in pyproject.toml does not change
+uv sync
+```
+
+Then stop the running `ui serve` (Ctrl+C, or end the process) and start it again with the same options as before, for example:
+
+```bash
+uv run infrashield ui serve --host 0.0.0.0 --port 8800 --tls-self-signed
+```
+
+On startup it should print a line starting with *"Fix approval:"*. If that line is missing, the old code is still running.
+
+**Update the helpers on each server:** in the dashboard, open **One-command setup**, generate the script again and run it on each server. It replaces the helpers and changes nothing else. Until then, those servers keep the old behaviour.
+
+**Start completely clean (empty, like a new install):** all data lives in `.infrashield/` next to where you run the commands, unless you use `--db` or `INFRASHIELD_DB`. Stop the dashboard, then move the folder aside rather than deleting it:
+
+```bash
+mv .infrashield .infrashield.old-$(date +%Y%m%d)
+uv run infrashield ui add-user admin      # first admin; prints a sign-in token
+uv run infrashield ui serve ...           # same options as before
+```
+
+A clean start also means new SSH keys. Every host and cluster has to be added again, and setup run on each server again. To keep your data, just update and restart.
+
 ## Typical first run, end to end
 
 ```bash
