@@ -159,6 +159,25 @@ class JobLog(list):
         self.job["progress"] = {"done": done, "total": max(total, 1), "label": label}
 
 
+def _test_help(a, detail: str, pub: str | None) -> str:
+    """Turn a failed connection test into the cause and the next step, in plain words."""
+    d = (detail or "").lower()
+    msg = f"Failed: {detail}. "
+    if "not pinned" in d:
+        return "Failed: the host key is not pinned yet: finish step 2 (Fetch host key, compare, Pin) first."
+    if "permission denied" in d or "auth" in d or "publickey" in d:
+        key = " ".join((pub or "").split()[:2])
+        return (msg + f"InfraShield could not log in as '{a.username}' with its SSH key. Either run the onboarding script on the "
+                f"server, or, for an existing account, add this one line to /home/{a.username}/.ssh/authorized_keys on "
+                f"{a.host}: {key} infrashield (the key is on the SSH keys page). Also check the SSH username above is right.")
+    if "host key" in d and ("mismatch" in d or "changed" in d or "verif" in d):
+        return msg + "The server's host key is not the pinned one. Press Re-check host key and compare the fingerprint with the server owner."
+    if any(w in d for w in ("timed out", "timeout", "refused", "unreachable", "no route", "name or service", "getaddrinfo", "errno")):
+        return (msg + f"InfraShield cannot reach {a.host} on port {a.port}. Check the address and SSH port, that sshd is running, "
+                "and that the firewall allows this machine.")
+    return msg + "See Help → Connection problems."
+
+
 def _ssh_user(name: str) -> str:
     """SSH login name for a host: a plain Linux user name (never root, never empty)."""
     n = (name or "").strip() or "infrashield"
@@ -715,8 +734,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s = store()
         a = get_host(s, host_id)
         v = asyncio.run(connectivity.validate(a))
-        detail = "host key not pinned yet: finish step 2 first" if "not pinned" in v.detail else v.detail
-        flash(request, ("Connected: " if v.ok else "Failed: ") + detail, "ok" if v.ok else "err")
+        flash(request, ("Connected: " + v.detail) if v.ok else _test_help(a, v.detail, _read(keydir / "id_ed25519.pub")),
+              "ok" if v.ok else "err")
         return go(f"/hosts/{host_id}")
 
     @app.post("/hosts/{host_id}/delete")

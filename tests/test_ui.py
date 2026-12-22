@@ -840,3 +840,13 @@ def test_fix_now_with_nothing_ticked_explains_by_the_button(tmp_path):
     back = a.get(r.headers["location"].split("#")[0]).text
     assert "no change is ticked" in back.split('id="fixnow"')[1]
     ui.create_app(db)
+
+
+def test_connection_test_failure_says_what_to_do():
+    from types import SimpleNamespace
+    a = SimpleNamespace(username="rocky", host="10.0.0.9", port=22)
+    m = ui._test_help(a, "PermissionDenied: Permission denied for user rocky on host 10.0.0.9", "ssh-ed25519 AAAAKEY comment")
+    assert "/home/rocky/.ssh/authorized_keys" in m and "ssh-ed25519 AAAAKEY infrashield" in m and "comment" not in m
+    m = ui._test_help(a, "ConnectionRefusedError: [Errno 61] Connect call failed", None)
+    assert "cannot reach 10.0.0.9 on port 22" in m
+    assert "finish step 2" in ui._test_help(a, "host key not pinned", None)
