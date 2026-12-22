@@ -100,7 +100,7 @@ thead th,table>tbody>tr:first-child>th{position:sticky;top:0;background:var(--su
 {% macro nav(href, label, key, not_key='') %}<a href="{{ href }}"{% if (path == '/' and key == '/') or (key != '/' and path.startswith(key) and not (not_key and path.startswith(not_key))) %} class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endmacro %}
 {% if user %}<div class="shell"><aside aria-label="Main">
 <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4 5.8v5.6c0 4.8 3.2 8.4 8 10.1 4.8-1.7 8-5.3 8-10.1V5.8z"/><path d="m8.6 12.2 2.4 2.4 4.6-4.8" stroke-linecap="round"/></svg>InfraShield</div>
-{{ nav('/', 'Overview', '/') }}{{ nav('/scans', 'Scans', '/scans') }}{{ nav('/apps', 'Applications', '/apps') }}{{ nav('/plans', 'Fixes', '/plans') }}
+{{ nav('/', 'Overview', '/') }}{{ nav('/scans', 'Scans', '/scans') }}{{ nav('/apps', 'Applications', '/apps') }}{% set todo = (actions or [])|selectattr('mine')|list|length if role == 'admin' else 0 %}{{ nav('/plans', 'Fixes' ~ (' (' ~ todo ~ ')' if todo else ''), '/plans') }}
 {% if role == "admin" %}<div class="grp">Connect</div>{{ nav('/enroll', 'One-command setup', '/enroll') }}{% endif %}
 <div class="grp">Hosts</div>{{ nav('/hosts', 'Manage hosts', '/hosts', '/hosts/new') }}{% if role == "admin" %}{{ nav('/hosts/new', 'Add host', '/hosts/new') }}{% endif %}
 <div class="grp">Kubernetes</div>{{ nav('/clusters', 'Manage Kubernetes', '/clusters', '/clusters/new') }}{% if role == "admin" %}{{ nav('/clusters/new', 'Add Kubernetes', '/clusters/new') }}{% endif %}

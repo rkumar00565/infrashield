@@ -635,3 +635,27 @@ def test_apply_rescans_and_old_scan_points_to_newer(env, monkeypatch):
     old = a.get(f"/scans/{sid}").text
     assert "This is an older scan" in old and f"/scans/{new}?asset=web-1" in old
     assert "older scan" not in a.get(f"/scans/{new}").text
+
+
+def test_action_needed_lists_server_and_k8s_requests(env):
+    from test_k8sfix import FACTS, FakeOps
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    s = Store(db)
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    s.upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
+    app.state.k8s_facts = lambda c: FACTS
+    app.state.k8s_ops = lambda c: FakeOps()
+    sid = seed_scan(db)
+    pid = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"].rsplit("/", 1)[1]
+    rq = post(a, "/clusters/k1/fix", mode="prompt", pick=["CLU-008:Namespace:empty"]).headers["location"]
+    mine = a.get("/plans").text                                       # requester: waiting on someone else, no badge
+    assert "Action needed" in mine and "Waiting for another admin" in mine and "Fixes (" not in mine
+    other = b.get("/plans").text                                      # second admin: both show up to approve, badge counts 2
+    assert other.count("Waiting for your approval") == 2 and f"/plans/{pid}" in other and rq in other and "Fixes (2)" in other
+    assert "Action needed" in b.get("/").text                         # also on the overview
+    post(b, rq + "/approve")
+    assert "Approved: ready to apply" in a.get("/plans").text         # approved request now waits to be applied
+    assert "action-needed" not in client("vic").get("/plans").text    # viewers cannot act

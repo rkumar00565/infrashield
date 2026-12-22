@@ -270,8 +270,34 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         s.db.executescript(USERS_SCHEMA)
         return s
 
+    def actions_for(s: Store, user: str | None) -> list[dict]:
+        """Server plans and Kubernetes requests that wait for someone: to approve (by another admin) or to apply."""
+        out = []
+        for p in _plans(s):
+            if p["status"] in ("proposed", "approved"):
+                out.append({"kind": "Server fix", "id": p["id"], "href": f"/plans/{p['id']}", "status": p["status"],
+                            "by": p["created_by"], "target": "", "approved_by": p["approved_by"]})
+        for c in s.list_clusters():
+            for q in s.k8s_requests(c.id, limit=50):
+                if q["status"] in ("proposed", "approved"):
+                    out.append({"kind": "Kubernetes fix", "id": f"#{q['id']}", "href": f"/clusters/{c.id}/requests/{q['id']}",
+                                "status": q["status"], "by": q["created_by"], "target": c.id, "approved_by": q["approved_by"]})
+        for a in out:
+            if a["status"] == "approved":
+                a["todo"], a["mine"] = "Approved: ready to apply", True
+            elif a["by"] == user and not allow_self_approve:
+                a["todo"], a["mine"] = "Waiting for another admin to approve", False
+            else:
+                a["todo"], a["mine"] = "Waiting for your approval", True
+        return sorted(out, key=lambda a: not a["mine"])
+
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         sess = request.session
+        if sess.get("user") and "actions" not in ctx:
+            try:
+                ctx["actions"] = actions_for(store(), sess.get("user"))
+            except Exception:  # noqa: BLE001  never break a page over the badge
+                ctx["actions"] = []
         html = env.get_template(name).render(user=sess.get("user"), role=sess.get("role"), csrf=sess.get("csrf", ""),
                                              flash=sess.pop("flash", None), path=request.url.path, **ctx)
         return HTMLResponse(html, status_code=status)

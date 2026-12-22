@@ -49,6 +49,8 @@
 {% if done < checklist|length and role == "admin" %}<div class="card"><h2>Get started · {{ done }} of {{ checklist|length }}</h2>
 <div class="prog" role="progressbar" aria-valuenow="{{ done }}" aria-valuemin="0" aria-valuemax="{{ checklist|length }}"><i style="width:{{ (done * 100 / checklist|length)|round }}%"></i></div>
 <ul class="check">{% for label, ok, href in checklist %}<li><span class="tick {% if ok %}done{% endif %}" aria-hidden="true">{% if ok %}✓{% endif %}</span>{% if ok %}<span class="mut">{{ label }}</span>{% else %}<a href="{{ href }}">{{ label }}</a>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+{% if role == 'admin' and actions %}<div class="card" id="action-needed"><h2>Action needed</h2><table><thead><tr><th>Fix</th><th>Target</th><th>Requested by</th><th>What is next</th></tr></thead><tbody>
+{% for a in actions %}<tr><td><a href="{{ a.href }}">{{ a.kind }} {{ a.id }}</a></td><td>{{ a.target or 'servers' }}</td><td>{{ a.by }}</td><td>{% if a.mine %}<b>{{ a.todo }}</b> <a class="btn" style="padding:3px 10px" href="{{ a.href }}">Open</a>{% else %}<span class="mut">{{ a.todo }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 <div class="card"><h2>Recent scans</h2>
 {% if recent_scans %}<table><tbody>{% for sc in recent_scans %}<tr><td><a href="/scans/{{ sc.id }}">Scan #{{ sc.id }}</a><div class="mut small">{{ sc.started_at[:16]|replace('T',' ') }} · {{ sc.profile }}</div></td><td style="text-align:right"><a class="small" href="/scans/{{ sc.id }}/report.html">report</a></td></tr>{% endfor %}</tbody></table>
 {% else %}<p class="mut" style="margin:0">No scans yet.</p>{% endif %}</div>
