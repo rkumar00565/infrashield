@@ -51,7 +51,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 
 ## What it looks like
 
-Screenshots use demo data (fake hosts `web1` and `k1`), not a real environment.
+Screenshots use demo data (fake hosts `web1`, `node1` and cluster `k1`), not a real environment.
 
 **Overview**: every host and cluster, riskiest first, with a "Get started" checklist.
 ![Overview](docs/screenshots/overview.png)
@@ -64,6 +64,9 @@ Screenshots use demo data (fake hosts `web1` and `k1`), not a real environment.
 
 **Kubernetes cluster**: nodes, pods (risky ones first), images and threats.
 ![Kubernetes](docs/screenshots/kubernetes.png)
+
+**Container images**: known vulnerabilities in each image on the cluster's nodes, worst first. Filter by severity, see which version fixes each one, and skip what you accept. This page only shows problems: to fix one, rebuild the image on a patched base and redeploy it. Trivy is downloaded for the scan and deleted afterwards.
+![Container images](docs/screenshots/container-images.png)
 
 **Host page**: services and open ports; offers to add the cluster when the host is a Kubernetes master.
 ![Host](docs/screenshots/host.png)
