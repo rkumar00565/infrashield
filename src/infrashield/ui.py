@@ -1015,6 +1015,17 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             flash(request, str(e), "err")
         return go(f"/clusters/{cid}/requests/{rid}")
 
+    def rescan(st: Store, log, ids: list[str]) -> str | None:
+        """After a real apply: scan what was changed so the findings lists show the new state (old scans keep the old one)."""
+        log.line(f"Re-scanning {', '.join(ids)} so the results show what is fixed now (read-only)")
+        try:
+            sid, _ = schedule_mod.execute_scan(st, None, "production-safe", "", ",".join(ids), on_event=log)
+        except Exception as e:  # noqa: BLE001  the fix itself is done; only the confirmation scan failed
+            log.problem(f"the fix was applied, but the confirmation scan failed: {_short(e)}. Press Scan to refresh the results.")
+            return None
+        log.line(f"Scan {sid} saved: open it to see what is still open")
+        return f"/scans/{sid}"
+
     @app.post("/clusters/{cid}/requests/{rid}/apply")
     async def k8s_request_apply(request: Request, cid: str, rid: int, user: str = Depends(admin)):
         get_cluster(store(), cid)
@@ -1054,6 +1065,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                     log.problem(f"{r.title}: {r.status} {r.message}")
             log.line(f"{sum(r.status == 'applied' for r in results)} applied, {sum(r.status != 'applied' for r in results)} skipped/reverted. "
                      "Undo is on the Fix page.")
+            if any(r.status == "applied" for r in results):
+                return rescan(st, log, [cid]) or back
             return back
         return go(f"/jobs/{jobs.start(f'Apply request #{rid} to {cid}', user, work, back=f'/clusters/{cid}/requests/{rid}')}")
 
@@ -1173,7 +1186,12 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         hosts = [{**h, "detail": friendly(h.get("detail", "")), "kind": "cluster" if s.get_asset(h["asset_id"]) is None else "host",
                   "fails": counts.get(h["asset_id"], 0)} for h in s.scan_hosts(sid)]
         kinds = {h["asset_id"]: h["kind"] for h in hosts}
-        return page(request, "scan.html", sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
+        newer = {}                                                 # asset -> newest later scan that covered it
+        for x in sorted((x["id"] for x in s.list_scans() if x["id"] > sid), reverse=True):
+            for h in s.scan_hosts(x):
+                if h["asset_id"] in kinds and h["asset_id"] not in newer:
+                    newer[h["asset_id"]] = x
+        return page(request, "scan.html", newer=newer, sc=sc, findings=fl[:1000], total=len(fl), hosts=hosts, fixable=fixable,
                     flt=status, asset=asset, show_skipped=skipped, skips=skips, kinds=kinds,
                     prev=prev[0] if prev else None)
 
@@ -1358,7 +1376,10 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                              "afterwards with disable-remediation), then press Apply again. Nothing was changed.")
                 for i in r.items:
                     log.line(f"    {i.rule_id}: {i.status} {i.detail}")
-            return f"/plans/{pid}"
+            changed = sorted({r.asset_id for r in reports if r.status == "verified"})
+            if dry_run or not changed:
+                return f"/plans/{pid}"
+            return rescan(st, log, changed) or f"/plans/{pid}"
         return go(f"/jobs/{jobs.start(('Dry run ' if dry_run else 'Apply ') + pid, user, work, back=f'/plans/{pid}')}")
 
     @app.post("/plans/{pid}/rollback")

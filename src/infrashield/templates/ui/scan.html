@@ -1,4 +1,6 @@
 {% extends "base.html" %}{% import "_assets.html" as A %}{% block body %}<h1>Scan #{{ sc.id }} <span class="mut">{{ sc.started_at }}</span></h1>
+{% if newer %}<div class="banner err"><div class="grow"><b>This is an older scan.</b> It shows the state at {{ sc.started_at[:16]|replace('T',' ') }}; fixes applied since then are not reflected here. Newer results:
+{% for a, x in newer.items() %}<a href="/scans/{{ x }}?asset={{ a }}">{{ a }}: scan #{{ x }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</div></div>{% endif %}
 <div class="tip">Every row says which <b>host</b> or <b>Kubernetes cluster</b> it belongs to. Start with <b>critical</b> and <b>high</b>. <i>Auto-fix</i> = yes means InfraShield can change it after approval; <i>manual</i> needs a person. Items you <i>skip</i> are hidden (not deleted). <a href="/help#severity">What the labels mean</a></div>
 <div class="row"><a class="btn sec" href="/scans/{{ sc.id }}/report.html">HTML report</a><a class="btn sec" href="/scans/{{ sc.id }}/report.pdf">PDF</a><a class="btn sec" href="/scans/{{ sc.id }}/findings.csv">CSV</a>
 {% if prev %}<a class="btn sec" href="/compare?a={{ prev }}&b={{ sc.id }}">Compare with #{{ prev }}</a>{% endif %}

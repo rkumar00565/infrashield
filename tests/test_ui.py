@@ -607,3 +607,31 @@ def test_use_connection_kubeconfig_for_fixes(env):
     post(a, "/clusters/k1/fixkey/remove")                                     # switching off keeps the scan file
     assert next(c for c in s.list_clusters() if c.id == "k1").fix_kubeconfig is None and kc.exists()
     assert "cluster.fixkey.use_connection" in [r["action"] for r in s.db.execute("SELECT action FROM audit").fetchall()]
+
+
+def test_apply_rescans_and_old_scan_points_to_newer(env, monkeypatch):
+    db, client, tokens, app = env
+    a, b = client("alice"), client("bob")
+    sid = seed_scan(db)
+    pid = post(a, f"/scans/{sid}/fix", max_impact="low", min_severity="info").headers["location"].rsplit("/", 1)[1]
+
+    async def fake_apply(store, plan_id, executor, **kw):
+        return [hardening.HostReport("web-1", "verified", "ok", items=[hardening.ItemResult("SSH-005", "verified")])]
+    monkeypatch.setattr(hardening, "apply_plan", fake_apply)
+    monkeypatch.setattr(hardening, "SSHExecutor", lambda rules: object())
+    seen = {}
+
+    def fake_scan(store, group, profile, tools, only=None, on_event=None):
+        seen["only"] = only
+        new = store.start_scan("production-safe")
+        store.add_scan_host(new, "web-1", True)
+        return new, 0
+    monkeypatch.setattr(schedule, "execute_scan", fake_scan)
+    r = post(b, f"/plans/{pid}/approve", then="apply")
+    out = wait_job(b, r.headers["location"])
+    assert seen["only"] == "web-1" and "Re-scanning web-1" in out and "saved: open it" in out
+    new = int(out.split("Scan ")[-1].split(" saved")[0])
+    assert f'href="/scans/{new}"' in out                                       # Continue lands on the fresh results
+    old = a.get(f"/scans/{sid}").text
+    assert "This is an older scan" in old and f"/scans/{new}?asset=web-1" in old
+    assert "older scan" not in a.get(f"/scans/{new}").text
