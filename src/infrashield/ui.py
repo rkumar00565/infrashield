@@ -964,7 +964,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
     def cis_summary(s: Store, hosts: list[Asset]) -> dict:
         """CIS Kubernetes Benchmark (kube-bench) results: the newest run on each node host, per section, plus history."""
-        out = {"nodes": [], "totals": {"pass": 0, "fail": 0, "manual": 0, "info": 0}, "fails": []}
+        out = {"nodes": [], "totals": {"pass": 0, "fail": 0, "manual": 0, "info": 0}, "fails": [], "adjusted": []}
         kb = lambda f: f.rule_id.startswith("KB-")                                     # noqa: E731
         for a in hosts:
             hit = latest_with(s, a.id, kb)
@@ -972,11 +972,17 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                 out["nodes"].append({"id": a.id, "scan": None})
                 continue
             sid, fs = hit
-            fs = [f for f in fs if kb(f)]
+            eng = next((f for f in fs if f.rule_id == "KB-ENGINE"), None)
+            fs = [f for f in fs if kb(f) and f.rule_id != "KB-ENGINE"]
             sections: dict[str, dict] = {}
+            adjusted = [f for f in fs if f.actual.startswith("InfraShield:")]
+            out["adjusted"].extend(adjusted)
             for f in fs:
+                role, verdict, why = (f.expected.split("|", 2) + ["", ""])[:3]
+                for k, v in (("role", role), ("verdict", verdict), ("why", why)):   # view-only extras for the page
+                    object.__setattr__(f, k, v)
                 key = {"PASS": "pass", "FAIL": "fail", "NOT_TESTED": "manual"}.get(f.status.value, "info")
-                sec = sections.setdefault(f.component, {"name": f.component, "role": f.expected, "pass": 0, "fail": 0, "manual": 0, "info": 0})
+                sec = sections.setdefault(f.component, {"name": f.component, "role": f.role, "pass": 0, "fail": 0, "manual": 0, "info": 0})
                 sec[key] += 1
                 out["totals"][key] += 1
                 if key == "fail":
@@ -984,12 +990,14 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             tot = {k: sum(x[k] for x in sections.values()) for k in ("pass", "fail", "manual", "info")}
             history = []
             for sc in s.list_scans()[:40]:
-                hf = [f for f in s.findings(sc["id"]) if f.asset_id == a.id and kb(f)]
+                hf = [f for f in s.findings(sc["id"]) if f.asset_id == a.id and kb(f) and f.rule_id != "KB-ENGINE"]
                 if hf:
                     p_, f_ = sum(f.status == Status.PASS for f in hf), sum(f.status == Status.FAIL for f in hf)
                     history.append({"scan": sc["id"], "at": sc["started_at"][:16].replace("T", " "), "pass": p_, "fail": f_,
                                     "pct": round(100 * p_ / max(p_ + f_, 1))})
             out["nodes"].append({"id": a.id, "scan": sid, "tool": fs[0].tool if fs else "", "sections": list(sections.values()),
+                                 "engine": eng.actual if eng else "", "engine_detail": eng.evidence if eng else "",
+                                 "adjusted": len(adjusted),
                                  "tot": tot, "pct": round(100 * tot["pass"] / max(tot["pass"] + tot["fail"], 1)),
                                  "history": list(reversed(history[:12]))})
         t_ = out["totals"]

@@ -464,6 +464,24 @@ InfraShield checks Kubernetes nodes against the **CIS Kubernetes Benchmark** wit
 - a trend of the pass rate over past runs;
 - every failing check with what was found and the CIS remediation text.
 
+**Engine-aware results and fixes.** The same CIS advice can be wrong, or harmful, on another Kubernetes engine. Before kube-bench runs, the helper records the node's engine facts: k3s, RKE2, kubeadm, MicroK8s or unknown/managed, its version, control plane or worker, the datastore (etcd, SQLite, dqlite or external), listening ports and the kubelet's start flags. InfraShield then:
+- **Re-checks results that do not fit the engine**, and lists them under *Adjusted for this engine* with the reason. kube-bench's own verdict is kept in the text. Examples:
+  - etcd checks on a k3s server with SQLite or an external datastore become *not applicable*;
+  - the kubelet read-only-port check becomes *pass* when nothing listens on 10255;
+  - control-plane checks on a worker become *not applicable*.
+- **Writes each fix for that engine:**
+  - **k3s / RKE2:** `kube-apiserver-arg` / `kubelet-arg` in `/etc/rancher/<engine>/config.yaml`, with a warning not to add a second key. Then `systemctl restart k3s` / `k3s-agent` / `rke2-server`.
+  - **kubeadm:** the static-pod manifest *and* the ClusterConfiguration `extraArgs`, so `kubeadm upgrade` does not undo it.
+  - **MicroK8s:** `/var/snap/microk8s/current/args/<component>`.
+  - **Managed control planes:** use the provider's settings.
+  - **Control-plane settings on a k3s agent:** make the change on the k3s server node.
+- **Rates every fix:**
+  - **safe**, for example `--profiling=false`;
+  - **needs your OK**, with what it can break: `anonymous-auth=false` breaks unauthenticated health checks, `service-account-extend-token-expiration=false` breaks old tokens, `read-only-port=0` breaks old metrics scrapers;
+  - **blocked**, for example `protect-kernel-defaults=true`, which stops the kubelet unless the kernel sysctls are set first.
+
+InfraShield never applies CIS fixes itself. A person makes the change, then runs the benchmark again.
+
 *Manual* checks are ones the benchmark says a person must review; they are not failures. Results are show-only: nothing is changed. Each check is also saved as a finding (`KB-<number>`) in the scan, so it appears in scan results, exports and comparisons.
 
 **Updates: new kube-bench and CIS versions.** New CIS benchmarks (for new Kubernetes, k3s and RKE2 versions) come with new kube-bench releases. On **Admin → Scan tools**, press **Check for updates**:

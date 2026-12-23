@@ -190,11 +190,16 @@ def parse_kube_bench(text: str, asset: Asset) -> list[Finding]:
     (master, node, etcd, controlplane, policies) in `expected`, so the CIS page can chart results per section.
     PASS/FAIL map directly; WARN (a manual check) becomes NOT_TESTED, INFO becomes NOT_APPLICABLE.
     """
-    version, bench, body = "", "", text
-    first, _, rest = text.partition("\n")
-    if first.startswith("KUBEBENCH\t"):
-        _, version, bench = (first.split("\t") + ["", ""])[:3]
-        body = rest
+    from . import cisadjust
+    version, bench, engine = "", "", {}
+    start = text.find("\n{") + 1 if not text.startswith("{") else 0
+    for line in text[:start].splitlines():
+        parts = line.split("\t")
+        if parts[0] == "KUBEBENCH":
+            version, bench = (parts + ["", ""])[1:3]
+        elif parts[0] == "ENGINE" and len(parts) >= 3:
+            engine[parts[1]] = redact(parts[2].strip())
+    body = text[start:]
     start = body.find("{")
     if start < 0:
         raise ValueError("kube-bench printed no JSON")
@@ -211,15 +216,25 @@ def parse_kube_bench(text: str, asset: Asset) -> list[Finding]:
                 scored = bool(r.get("scored"))
                 sev = Severity.MEDIUM if st == Status.FAIL and scored else (Severity.LOW if st == Status.FAIL else Severity.INFO)
                 actual = str(r.get("actual_value") or r.get("reason") or "").strip()
-                out.append(Finding(
+                f = Finding(
                     asset_id=asset.id, rule_id=f"KB-{r.get('test_number', '?')}", status=st, severity=sev,
                     title=str(r.get("test_desc", "")).strip()[:300], component=section[:200],
                     actual=redact(("manual check: " if st == Status.NOT_TESTED else "") + actual[:500]),
                     expected=role, evidence=redact(str(r.get("remediation") or "").strip()[:2000]),
                     tool=f"kube-bench {version} {bench}".strip(),
-                ))
+                )
+                out.append(cisadjust.adjust(f, engine, str(r.get("status", "")).upper(), role) if engine else f)
     if not out:
         raise ValueError("kube-bench found no checks to run on this node")
+    if engine:
+        e = engine.get("dist", "")
+        desc = (f"{cisadjust.ENGINES.get(e, e)} {engine.get('version', '')}".strip() + ", "
+                + ("control plane" if engine.get("controlplane") == "yes" else "worker") + " node"
+                + (f", datastore: {engine['datastore']}" if engine.get("datastore") else ""))
+        out.append(Finding(asset_id=asset.id, rule_id="KB-ENGINE", status=Status.NOT_APPLICABLE, severity=Severity.INFO,
+                           title="Kubernetes engine on this node", component="engine", actual=desc,
+                           expected=e, evidence=f"config: {engine.get('config', '')}; listening ports: {engine.get('ports', '')}",
+                           tool=out[0].tool))
     return out
 
 
