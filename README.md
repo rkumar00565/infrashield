@@ -51,7 +51,7 @@ Internal, agentless security assessment tool for Linux servers. It connects over
 
 ## What it looks like
 
-Screenshots use demo data (fake hosts `web1`, `node1`, cluster `k1`, admins `alice` and `ravi`), not a real environment.
+Screenshots use demo data, not a real environment: fake hosts `web1`, `node1` and `k3s-node-1`, cluster `k1`, and admins `alice`, `ravi` and `demo`.
 
 **Overview**: every host and cluster, riskiest first, with a "Get started" checklist.
 ![Overview](docs/screenshots/overview.png)
