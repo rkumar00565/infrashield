@@ -338,7 +338,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             except Exception:  # noqa: BLE001  never break a page over the badge
                 ctx["actions"] = []
         html = env.get_template(name).render(user=sess.get("user"), role=sess.get("role"), csrf=sess.get("csrf", ""),
-                                             flash=sess.pop("flash", None), path=request.url.path, **ctx)
+                                             flash=sess.pop("flash", None), path=request.url.path,
+                                             running_jobs=sum(j["status"] == "running" for j in list(jobs.items.values())), **ctx)
         return HTMLResponse(html, status_code=status)
 
     def flash(request: Request, msg: str, kind: str = "ok") -> None:
@@ -1479,6 +1480,17 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))
             return f"/scans/{sid}"
         return go(f"/jobs/{jobs.start(f'Scan {label}', user, work)}")
+
+    @app.get("/jobs")
+    def jobs_page(request: Request, user: str = Depends(viewer)):
+        rows = []
+        for j in sorted(list(jobs.items.values()), key=lambda j: j["started"], reverse=True):
+            log = j["log"]
+            rows.append({"id": j["id"], "title": j["title"], "user": j["user"], "status": j["status"], "progress": j["progress"],
+                         "at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(j["started"])),
+                         "took": int((j["ended"] or time.time()) - j["started"]),
+                         "last": (log[-1][11:] if log else "")[:120]})
+        return page(request, "jobs.html", jobs=rows)
 
     @app.get("/jobs/{jid}")
     def job_page(request: Request, jid: str, user: str = Depends(viewer)):

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block refresh %}{% if jobs|selectattr('status', 'equalto', 'running')|list %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}{% block title %} · Activity{% endblock %}{% block body %}
+<h1>Activity</h1>
+<p class="lead">Every scan, fix and check started in this dashboard, newest first, with its live console. Open one to watch it run. This list is kept in memory: the last 100 jobs since the dashboard started. Scan results and the audit log are kept for good.</p>
+{% if not jobs %}<div class="card empty"><h2>Nothing yet</h2><p class="mut">Scans, CIS benchmarks, image scans and fixes appear here as soon as someone starts one.</p></div>
+{% else %}<div class="card"><table><thead><tr><th>Status</th><th>What</th><th>By</th><th>Started</th><th>Took</th><th>Last line</th></tr></thead><tbody>
+{% for j in jobs %}<tr><td>{% if j.status == 'running' %}<span class="pill s-medium">running</span>{% elif j.status == 'done' %}<span class="pill good">done</span>{% else %}<span class="pill s-critical">failed</span>{% endif %}</td>
+<td><a href="/jobs/{{ j.id }}">{{ j.title }}</a>{% if j.progress and j.status == 'running' %} <span class="mut small">· {{ j.progress.done }} of {{ j.progress.total }}</span>{% endif %}</td>
+<td class="mut small">{{ j.user }}</td><td class="mut small">{{ j.at }}</td><td class="mut small">{{ j.took }}s</td><td class="mut small">{{ j.last }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endblock %}

@@ -944,3 +944,19 @@ def test_cis_fix_now_applies_and_rescans(env, monkeypatch):
         r = post(a, "/hosts/n1/cis/fix", pick=f"n1|{f.rule_id}", ok_risky="1")
     out = wait_job(a, r.headers["location"])
     assert seen["changes"] and seen["rescan"] == ("kube-bench",) and "healthy again" in out
+
+
+def test_activity_page_lists_jobs(env, monkeypatch):
+    db, client, tokens, app = env
+    a = client("alice")
+    assert "Nothing yet" in a.get("/jobs").text
+    s = Store(db)
+    s.upsert_asset(Asset(id="n1", host="10.0.0.1"))
+    async def fake_scan_all(assets, rules, tools=(), on_done=None, **kw):
+        return []
+    monkeypatch.setattr(schedule.scanner, "scan_all", fake_scan_all)
+    jid = post(a, "/hosts/n1/cis/scan").headers["location"]
+    wait_job(a, jid)
+    page = a.get("/jobs").text
+    assert jid in page and "CIS benchmark" in page and "Activity" in page
+    assert "Activity" in client("vic").get("/jobs").text                 # viewers can watch too
