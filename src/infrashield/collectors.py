@@ -7,9 +7,34 @@ so rules can be unit-tested against recorded facts without a live server.
 from __future__ import annotations
 
 import asyncio
+import shlex
 from dataclasses import dataclass
 
 from . import connectivity
+
+FIREWALLD_OPEN = """command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1 || exit 0
+echo ACTIVE
+for z in $(firewall-cmd --get-active-zones | grep -v '^[[:space:]]'); do
+  [ "$z" = trusted ] && continue
+  ifs=$(firewall-cmd --zone="$z" --list-interfaces); src=$(firewall-cmd --zone="$z" --list-sources)
+  virt=yes; for i in $ifs; do case "$i" in docker*|br-*|cni*|veth*|flannel*|virbr*|cali*|vxlan*) ;; *) virt=no;; esac; done
+  [ "$virt" = yes ] && [ -z "$src" ] && [ -n "$ifs" ] && { echo "SKIP $z $ifs"; continue; }
+  echo "ZONE $z $(firewall-cmd --permanent --zone="$z" --get-target 2>/dev/null)"
+  firewall-cmd --zone="$z" --list-rich-rules | sed 's/^/RICH /'
+  [ -n "$(firewall-cmd --zone="$z" --list-forward-ports)" ] && echo "RICH forward-ports"
+  firewall-cmd --zone="$z" --list-ports
+  for s in $(firewall-cmd --zone="$z" --list-services); do firewall-cmd --info-service="$s" | sed -n 's/^ *ports: *//p'; done
+done"""
+
+# Security updates that can actually be installed (dnf check-update --security lists packages, not advisories, so
+# advisories for module streams or versions that are not installed are not counted).
+SECURITY_UPDATES = (
+    'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\n'
+    "if command -v apt-get >/dev/null 2>&1; then apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security' || true\n"
+    "elif command -v dnf >/dev/null 2>&1; then dnf -q check-update --security </dev/null 2>/dev/null | "
+    "grep -cE '^[A-Za-z0-9_.+-]+\\.(x86_64|aarch64|noarch|i686) ' || true\n"
+    "else exit 1; fi"
+)
 
 SERVICE_UNITS = (
     "auditd chronyd chrony systemd-timesyncd ntp ntpd ufw firewalld nftables "
@@ -87,14 +112,22 @@ COLLECTORS: dict[str, str] = {
         "timeout 25 find /etc /usr /bin /sbin /lib /opt -xdev -type f -perm -0002 2>/dev/null | head -50; true"
     ),
     "unowned": (
-        r"timeout 25 find /etc /usr /var /opt -xdev \( -nouser -o -nogroup \) 2>/dev/null | head -50; true"
+        r"timeout 25 find /etc /usr /var /opt -xdev \( -path /var/lib/rancher -o -path /var/lib/kubelet -o -path /var/lib/containerd "
+        r"-o -path /var/lib/docker -o -path /var/lib/containers -o -path /var/log/pods -o -path /var/log/containers \) -prune "
+        r"-o \( -nouser -o -nogroup \) -print 2>/dev/null | head -50; true"
     ),
     "suid_files": "timeout 25 find /usr /bin /sbin /opt -xdev -type f -perm -4000 2>/dev/null; true",
+    # firewalld: what it lets in from outside. Zones other than 'trusted' (where k8s puts its pod network).
+    "firewall": (
+        'sudo -n /usr/local/libexec/infrashield/firewalld-open 2>/dev/null || sudo -n sh -c '
+        + shlex.quote(FIREWALLD_OPEN) + ' 2>/dev/null; true'
+    ),
     "pam_policy": (
         "grep -rEh '^[[:space:]]*[^#[:space:]].*pam_(pwquality|passwdqc|faillock|tally2)' /etc/pam.d 2>/dev/null; true"
     ),
     "pending_security_updates": (
         # root helper (dnf needs root to read its metadata); apt can be queried unprivileged as a fallback
+        "sudo -n sh -c " + shlex.quote(SECURITY_UPDATES) + " 2>/dev/null || "
         "sudo -n /usr/local/libexec/infrashield/security-updates 2>/dev/null || "
         "{ command -v apt-get >/dev/null 2>&1 && apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security'; true; }"
     ),
@@ -114,7 +147,7 @@ Facts = dict[str, Fact]
 EMPTY_OK = {
     "roles", "rke2_config", "apps_services", "apps_versions", "k8s_master",
     "empty_password_accounts", "pending_security_updates", "system_accts_shells", "dup_uids", "dup_users",
-    "passwd_nonshadow", "reboot_required", "rhosts", "world_writable", "unowned", "suid_files", "pam_policy",
+    "passwd_nonshadow", "reboot_required", "rhosts", "world_writable", "unowned", "suid_files", "firewall", "pam_policy",
 }
 
 

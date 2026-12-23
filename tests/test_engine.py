@@ -162,3 +162,39 @@ def test_fact_empty_reports_cap_honestly():
     few = engine.CHECKS["fact_empty"][0](dict(unowned=Fact("\n".join(f"/f{i}" for i in range(3)), ok=True)), exp)
     many = engine.CHECKS["fact_empty"][0](dict(unowned=Fact("\n".join(f"/f{i}" for i in range(50)), ok=True)), exp)
     assert few.actual == "3 found" and "50 or more" in many.actual and "capped" in many.actual
+
+
+def test_k3s_node_counts_as_kubelet_and_firewalld_blocks_ports():
+    assert "k8s-node" in engine.roles_from({"roles": Fact("nginx\nk3s\n", ok=True)})
+    assert "k8s-node" not in engine.roles_from({"roles": Fact("nginx\n", ok=True)})
+    listen = Fact("tcp LISTEN 0 128 0.0.0.0:5432 0.0.0.0:*\ntcp LISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n", ok=True)
+    fn = engine.CHECKS["no_public_listener"][0]
+    assert fn({"listening": listen}, {"ports": [5432]}).status == Status.FAIL
+    fw = Fact("ACTIVE\nZONE public default\n80/tcp 3000-3200/tcp\n22/tcp\n443/tcp\n", ok=True)
+    o = fn({"listening": listen, "firewall": fw}, {"ports": [5432]})
+    assert o.status == Status.PASS and "firewalld" in o.actual
+    assert fn({"listening": listen, "firewall": fw}, {"ports": [443]}).status == Status.FAIL
+    for risky in ("ACTIVE\nZONE public ACCEPT\n", "ACTIVE\nZONE public default\nRICH\n22/tcp\n", ""):
+        assert fn({"listening": listen, "firewall": Fact(risky, ok=True)}, {"ports": [5432]}).status == Status.FAIL
+    assert engine._fw_allows({"3000-3200/tcp"}, "3100") and not engine._fw_allows({"3000-3200/tcp"}, "5432")
+
+
+def test_unowned_skips_container_runtime_paths():
+    cmd = COLLECTORS["unowned"]
+    assert "/var/lib/rancher -o" in cmd and "-prune" in cmd and "-print" in cmd
+    import subprocess
+    from infrashield.collectors import FIREWALLD_OPEN
+    assert subprocess.run(["sh", "-n", "-c", FIREWALLD_OPEN]).returncode == 0
+
+
+def test_firewalld_rich_rules_and_virtual_zones():
+    listen = Fact("tcp LISTEN 0 128 0.0.0.0:5432 0.0.0.0:*\ntcp LISTEN 0 128 0.0.0.0:6443 0.0.0.0:*\n", ok=True)
+    fn = engine.CHECKS["no_public_listener"][0]
+    fw = Fact('ACTIVE\nSKIP docker docker0 br-1\nZONE public default\n'
+              'RICH rule family="ipv4" source address="10.42.0.0/16" port port="5432" protocol="tcp" accept\n'
+              'RICH rule port port="10250" protocol="tcp" reject\n'
+              'RICH rule family="ipv4" source address="51.79.49.104" port port="6443" protocol="tcp" accept\n80/tcp\n', ok=True)
+    assert fn({"listening": listen, "firewall": fw}, {"ports": [5432]}).status == Status.PASS
+    assert fn({"listening": listen, "firewall": fw}, {"ports": [6443]}).status == Status.FAIL     # open to one outside IP
+    bad = Fact('ACTIVE\nZONE public default\nRICH rule family="ipv4" source address="1.2.3.4" accept\n', ok=True)
+    assert fn({"listening": listen, "firewall": bad}, {"ports": [5432]}).status == Status.FAIL

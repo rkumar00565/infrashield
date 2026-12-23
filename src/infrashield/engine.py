@@ -32,6 +32,9 @@ def today() -> date:
     return date.today()
 
 
+OPTIONAL_FACTS = {"firewall"}   # used when present; a check still runs without it
+
+
 def _needs(rule: Rule) -> list[str]:
     n = CHECKS[rule.check][1]
     return n(rule.expected) if callable(n) else n
@@ -62,7 +65,10 @@ def roles_from(facts: Facts) -> set[str] | None:
     f = facts.get("roles")
     if f is None or not f.ok:
         return None
-    return {l.strip() for l in f.stdout.splitlines() if l.strip()}
+    roles = {l.strip() for l in f.stdout.splitlines() if l.strip()}
+    if roles & {"kubelet", "k3s", "rke2"}:  # any Kubernetes node (k3s / RKE2 run the kubelet inside their own process)
+        roles.add("k8s-node")
+    return roles
 
 
 def applicable(rule: Rule, roles: set[str] | None) -> bool | None:
@@ -288,9 +294,54 @@ def no_empty_passwords(facts: Facts, exp: dict) -> Outcome:
     return Outcome(Status.FAIL if accts else Status.PASS, actual="empty password: " + (",".join(accts) or "none"))
 
 
-@check("no_public_listener", ["listening"])
+def firewall_open(facts: Facts) -> set[str] | None:
+    """Ports firewalld lets in from outside ('5432/tcp', '3000-3200/tcp'), or None when firewalld is not
+    active, unknown, or a zone lets everything in / has rich rules (then we cannot say a port is blocked)."""
+    f = facts.get("firewall")
+    if f is None or not f.ok or not f.stdout.startswith("ACTIVE"):
+        return None
+    out: set[str] = set()
+    for line in f.stdout.splitlines()[1:]:
+        if line.startswith("ZONE "):
+            if line.split()[-1].upper() == "ACCEPT":
+                return None
+        elif line.startswith("RICH"):
+            r = _rich(line[5:])
+            if r is None:
+                return None
+            out.update(r)
+        elif not line.startswith("SKIP"):
+            out.update(line.split())
+    return out
+
+
+_PRIVATE = re.compile(r'source address="(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)')
+
+
+def _rich(rule: str) -> set[str] | None:
+    """Ports a firewalld rich rule lets in from outside; None if we cannot tell (then nothing counts as blocked)."""
+    if " reject" in rule or " drop" in rule:
+        return set()
+    if not rule.rstrip().endswith("accept"):
+        return None
+    if _PRIVATE.search(rule):
+        return set()                      # only from private networks (pods, LAN)
+    m = re.search(r'port port="(\d+(?:-\d+)?)"', rule)
+    return {m.group(1)} if m else None    # an accept rule without a port (whole source, service) -> cannot tell
+
+
+def _fw_allows(open_: set[str], port: str) -> bool:
+    for o in open_:
+        rng = o.split("/")[0]
+        lo, _, hi = rng.partition("-")
+        if lo.isdigit() and int(lo) <= int(port) <= int(hi or lo):
+            return True
+    return False
+
+
+@check("no_public_listener", ["listening", "firewall"])
 def no_public_listener(facts: Facts, exp: dict) -> Outcome:
-    """FAIL if any of the given ports listens on a non-loopback address."""
+    """FAIL if any of the given ports listens on a non-loopback address and the firewall lets it in."""
     ports = {str(p) for p in exp["ports"]}
     hits = []
     for line in facts["listening"].stdout.splitlines():
@@ -301,6 +352,13 @@ def no_public_listener(facts: Facts, exp: dict) -> Outcome:
         addr, _, port = local.rpartition(":")
         if port in ports and addr not in ("127.0.0.1", "[::1]", "::1"):
             hits.append(local)
+    fw = firewall_open(facts) if hits else None
+    if fw is not None:
+        blocked = [h for h in hits if not _fw_allows(fw, h.rpartition(":")[2])]
+        hits = [h for h in hits if h not in blocked]
+        if blocked and not hits:
+            return Outcome(Status.PASS, actual="listening on " + ",".join(blocked) + " but firewalld does not let it in "
+                           "from outside (only from trusted zones, e.g. pods)", evidence="\n".join(blocked))
     return Outcome(Status.FAIL if hits else Status.PASS, actual="exposed: " + (",".join(hits) or "none"),
                    evidence="\n".join(hits))
 
@@ -753,7 +811,7 @@ def evaluate(asset, facts: Facts, rules: list[Rule], target: str = "host") -> li
             continue
         fn = CHECKS[r.check][0]
         needs = _needs(r)
-        missing = [n for n in needs if n not in facts or not facts[n].ok]
+        missing = [n for n in needs if n not in OPTIONAL_FACTS and (n not in facts or not facts[n].ok)]
         app = applicable(r, roles)
         if app is False:
             out = Outcome(Status.NOT_APPLICABLE, actual=(f"{r.applies_to['service']} not detected" if "service" in r.applies_to

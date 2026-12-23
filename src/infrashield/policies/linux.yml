@@ -12,7 +12,7 @@ rules:
   - {id: SSH-006, title: SSH LoginGraceTime too long, category: ssh, severity: low, check: sshd_option,
      expected: {option: logingracetime, max: 60}, remediation_role: openssh_hardening, reversibility: reversible}
 
-  - {id: NET-001, title: IPv4 forwarding enabled, category: network, severity: medium, applies_to: {unless_service: kubelet}, check: sysctl_equals,
+  - {id: NET-001, title: IPv4 forwarding enabled, category: network, severity: medium, applies_to: {unless_service: k8s-node}, check: sysctl_equals,
      expected: {key: net.ipv4.ip_forward, allowed: ["0"]}, reversibility: reversible}
   - {id: NET-002, title: ICMP redirects accepted, category: network, severity: medium, check: sysctl_equals,
      expected: {key: net.ipv4.conf.all.accept_redirects, allowed: ["0"]}, reversibility: reversible}

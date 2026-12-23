@@ -134,6 +134,8 @@ KUBE_BENCH_SCRIPT = (
     "cd \"$W\"\n"
     "./kube-bench run --config-dir \"$W/cfg\" --config \"$W/cfg/config.yaml\" ${B:+--benchmark \"$B\"} --json 2>/dev/null"
 )
+from .collectors import FIREWALLD_OPEN, SECURITY_UPDATES  # noqa: E402
+
 HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
     "run-kube-bench": KUBE_BENCH_SCRIPT,
@@ -156,12 +158,8 @@ HELPERS = {
         '  if [ -f "$f" ]; then grep -Eiv \'(token|secret|password)\' "$f" || true; fi\n'
         "done"
     ),
-    "security-updates": (
-        'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\n'
-        "if command -v apt-get >/dev/null 2>&1; then apt-get -s upgrade 2>/dev/null | grep -ci '^Inst.*security' || true\n"
-        "elif command -v dnf >/dev/null 2>&1; then dnf -q updateinfo list security </dev/null 2>/dev/null | grep -c '/Sec\\.' || true\n"
-        "else exit 1; fi"
-    ),
+    "firewalld-open": FIREWALLD_OPEN,
+    "security-updates": SECURITY_UPDATES,
     # Container images on a Kubernetes node, read straight from the node's containerd (no registry pulls, no
     # credentials). Takes no input: the image list comes from the node's own crictl. One IMAGE line per image,
     # then that image's TRIVY lines; IMAGEFAIL if one image could not be scanned.

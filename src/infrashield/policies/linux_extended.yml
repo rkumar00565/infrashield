@@ -238,7 +238,7 @@ rules:
   title: etcd or kubelet port exposed on a non-loopback address
   category: network
   severity: medium
-  applies_to: {unless_service: kubelet}
+  applies_to: {unless_service: k8s-node}
   check: no_public_listener
   expected:
     ports: [2379, 2380, 10250, 10255]
@@ -392,7 +392,7 @@ rules:
   check: suid_unexpected
   expected:
     allowed: [su, sudo, passwd, chsh, chfn, gpasswd, newgrp, mount, umount, ping, ping6, fusermount*, ssh-keysign, dbus-daemon-launch-helper, polkit-agent-helper-1, unix_chkpwd, pam_timestamp_check, userhelper,
-      chage, expiry, write, wall, crontab, newuidmap, newgidmap, unix_update, mount.nfs, snap-confine]
+      chage, expiry, write, wall, crontab, newuidmap, newgidmap, unix_update, mount.nfs, snap-confine, grub2-set-bootflag]
   reversibility: manual
 - id: ACC-003
   title: System account with an interactive login shell

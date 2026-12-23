@@ -559,6 +559,12 @@ uv run infrashield report --scan 1 --out report.html
 
 ## What it checks (178 rules)
 
+**Fewer false alarms on Kubernetes and firewalled servers:**
+- **Kubernetes nodes:** on k3s, RKE2 and kubelet nodes, IP forwarding (NET-001) and the kubelet and etcd ports (NET-013) are marked *not applicable*, because Kubernetes needs them.
+- **firewalld:** a port that listens on all addresses passes when firewalld does not let it in from outside. InfraShield reads every active zone except `trusted` and the internal docker or pod bridges, plus each zone's rich rules. Rules that only allow private networks such as the pod network count as blocked. If a zone accepts everything, or a rich rule cannot be read, the check stays failed.
+- **Unowned files (FIL-011):** container-runtime folders are skipped: `/var/lib/rancher`, `/var/lib/kubelet`, `/var/lib/containerd`, `/var/lib/docker` and `/var/log/pods`. `grub2-set-bootflag` is a standard SUID file on RHEL.
+- **Security updates (PKG-001):** only packages that can actually be updated are counted (`dnf check-update --security`). Advisories for module streams or versions that are not installed are no longer counted.
+
 SSH daemon settings and crypto, network sysctl hardening, exposed risky ports, kernel hardening, file permissions (shadow, sudoers, SSH host keys, cron, Docker socket), world-writable/unowned/unexpected-SUID files, account hygiene (UID 0, empty/duplicate/legacy entries, login.defs, PAM quality and lockout), services (time sync, auditd, firewall, logging, AppArmor/SELinux, auto-updates), mount options, pending security updates, reboot pending, and OS end-of-support.
 
 **Kubernetes and RKE2 (54 rules)** come in two kinds:
