@@ -135,12 +135,18 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
                     problem(f"{r.asset_id}: image {f.component} could not be scanned ({f.actual})")
                 elif f.rule_id == "KUBE-BENCH-AVAILABLE":
                     problem(f"{r.asset_id}: CIS benchmark (kube-bench) did not run: {f.actual}")
+                elif f.rule_id == "OSCAP-AVAILABLE":
+                    problem(f"{r.asset_id}: CIS Linux benchmark (OpenSCAP) did not run: {f.actual}")
                 elif f.rule_id == "LYNIS-AVAILABLE":
                     problem(f"{r.asset_id}: Lynis audit did not run: {f.actual}")
                 elif f.rule_id == "LYNIS-INDEX":
                     ly = [x for x in r.findings if x.rule_id.startswith("LYNIS-") and x.status.value == "FAIL"]
                     on_event.line(f"{r.asset_id}: {f.tool} hardening index {f.actual}; {sum(x.actual == 'warning' for x in ly)} "
                                   f"warnings, {sum(x.actual == 'suggestion' for x in ly)} suggestions")
+            oc = [f for f in r.findings or [] if f.rule_id.startswith("OSCAP-") and f.rule_id != "OSCAP-AVAILABLE"]
+            if oc:
+                on_event.line(f"{r.asset_id}: CIS Linux {oc[0].tool}: {sum(f.status.value == 'PASS' for f in oc)} pass, "
+                              f"{sum(f.status.value == 'FAIL' for f in oc)} fail, {sum(f.status.value == 'NOT_APPLICABLE' for f in oc)} not applicable")
             kb = [f for f in r.findings or [] if f.rule_id.startswith("KB-")]
             if kb:
                 on_event.line(f"{r.asset_id}: CIS benchmark {kb[0].tool}: {sum(f.status.value == 'PASS' for f in kb)} pass, "

@@ -1115,6 +1115,67 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         nodes = cluster_nodes(s, s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None)
         return cis_fix(request, user, nodes, form.getlist("pick"), bool(form.get("ok_risky")), f"/clusters/{cid}/cis")
 
+    def cis_linux_summary(s: Store, a: Asset) -> dict:
+        """Newest OpenSCAP CIS run on a host: totals, per CIS section, failing items, history."""
+        osc = lambda f: f.rule_id.startswith("OSCAP-")                         # noqa: E731
+        hit = latest_with(s, a.id, osc)
+        out = {"scan": None, "sections": [], "fails": [], "tot": {"pass": 0, "fail": 0, "manual": 0, "info": 0}, "history": []}
+        if not hit:
+            gap = latest_with(s, a.id, lambda f: f.rule_id == "OSCAP-AVAILABLE", depth=5)
+            out["gap"] = next((f.actual for f in gap[1] if f.rule_id == "OSCAP-AVAILABLE"), "") if gap else ""
+            return out
+        sid, fs = hit
+        fs = [f for f in fs if osc(f)]
+        secs: dict[str, dict] = {}
+        for f in fs:
+            key = {"PASS": "pass", "FAIL": "fail", "NOT_TESTED": "manual"}.get(f.status.value, "info")
+            top = (f.component.split() + ["", ""])[1].split(".")[0] or "-"
+            sec = secs.setdefault(top, {"name": top, "pass": 0, "fail": 0, "manual": 0, "info": 0})
+            sec[key] += 1
+            out["tot"][key] += 1
+            if key == "fail":
+                out["fails"].append(f)
+        order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
+        out["fails"].sort(key=lambda f: (order.get(f.severity, 5), adapters._cis_key(f.expected[4:].split(",")[0] or "99")))
+        out["sections"] = sorted(secs.values(), key=lambda x: int(x["name"]) if x["name"].isdigit() else 99)
+        t = out["tot"]
+        out.update(scan=sid, tool=fs[0].tool if fs else "", pct=round(100 * t["pass"] / max(t["pass"] + t["fail"], 1)))
+        for sc in s.list_scans()[:40]:
+            hf = [f for f in s.findings(sc["id"]) if f.asset_id == a.id and osc(f) and f.rule_id != "OSCAP-AVAILABLE"]
+            if hf:
+                p_, f_ = sum(f.status == Status.PASS for f in hf), sum(f.status == Status.FAIL for f in hf)
+                out["history"].append({"scan": sc["id"], "pct": round(100 * p_ / max(p_ + f_, 1)), "pass": p_, "fail": f_,
+                                       "at": sc["started_at"][:16].replace("T", " ")})
+        out["history"] = list(reversed(out["history"][:12]))
+        return out
+
+    @app.get("/hosts/{host_id}/cis-linux")
+    def host_cis_linux(request: Request, host_id: str, user: str = Depends(viewer)):
+        s = store()
+        a = get_host(s, host_id)
+        return page(request, "cis_linux.html", title=f"CIS Linux benchmark · {host_id}", a=a, cl=cis_linux_summary(s, a),
+                    profiles=onboarding.OSCAP_PROFILES, profile=s.get_setting("oscap_profile") or "cis_server_l1")
+
+    @app.post("/hosts/{host_id}/cis-linux/scan")
+    def host_cis_linux_scan(request: Request, host_id: str, user: str = Depends(admin), profile: str = Form("cis_server_l1")):
+        s = store()
+        a = get_host(s, host_id)
+        if profile not in onboarding.OSCAP_PROFILES:
+            profile = "cis_server_l1"
+        s.set_setting("oscap_profile", profile)
+
+        def work(log):
+            st = Store(db_path)
+            log.line(f"CIS benchmark for Linux with OpenSCAP and the SCAP Security Guide, profile {profile}, on {a.id}. "
+                     "Read-only evaluation (no changes). If openscap-scanner or scap-security-guide is missing, it is installed "
+                     "from the system's own repositories for this run and removed afterwards. Takes about 3-8 minutes.")
+            adapters.OSCAP_INPUT = profile
+            sid, down = schedule_mod.execute_scan(st, None, "production-safe", "oscap", a.id, on_event=log)
+            st.audit(user, "scan.cis_linux", f"scan {sid} {a.id} {profile}")
+            log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))
+            return f"/hosts/{a.id}/cis-linux"
+        return go(f"/jobs/{jobs.start(f'CIS Linux benchmark (OpenSCAP) on {a.id}', user, work, back=f'/hosts/{a.id}/cis-linux')}")
+
     @app.get("/hosts/{host_id}/cis")
     def host_cis(request: Request, host_id: str, user: str = Depends(viewer)):
         s = store()

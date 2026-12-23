@@ -107,3 +107,38 @@ def test_lynis_index_and_temporary_script():
     assert subprocess.run(["sh", "-n", "-c", sc]).returncode == 0
     assert onboarding.LYNIS_SHA256 in sc and "sha256sum -c" in sc and "rm -rf" in sc and "downloads.cisofy.com" in sc
     assert onboarding.HELPERS["run-lynis"] == sc
+
+
+OSCAP_OUT = """OSCAP\t1.3.16\t0.1.83\tssg-rl9\tcis_server_l1
+RULE\txccdf_org.ssgproject.content_rule_package_aide_installed\tmedium\t6.1.1\tInstall AIDE
+RULE\txccdf_org.ssgproject.content_rule_sshd_disable_root_login\tmedium\t5.1.20\tDisable SSH Root Login
+RULE\txccdf_org.ssgproject.content_rule_partition_for_tmp\tlow\t1.1.2.1.1\tEnsure /tmp Located On Separate Partition
+--- Starting Evaluation ---
+
+Title\tInstall AIDE
+Rule\txccdf_org.ssgproject.content_rule_package_aide_installed
+Result\tfail
+
+Title\tDisable SSH Root Login
+Rule\txccdf_org.ssgproject.content_rule_sshd_disable_root_login
+Ident\tCCE-90799-7
+Result\tpass
+
+Title\tEnsure /tmp Located On Separate Partition
+Rule\txccdf_org.ssgproject.content_rule_partition_for_tmp
+Result\tnotapplicable
+"""
+
+
+def test_oscap_parse_and_script():
+    import subprocess
+    from infrashield import onboarding
+    fs = adapters.parse_oscap(OSCAP_OUT, A)
+    assert [(f.rule_id, f.status) for f in fs] == [("OSCAP-package_aide_installed", Status.FAIL),
+                                                   ("OSCAP-sshd_disable_root_login", Status.PASS),
+                                                   ("OSCAP-partition_for_tmp", Status.NOT_APPLICABLE)]
+    assert fs[0].component == "CIS 6.1.1" and fs[0].expected == "cis:6.1.1" and fs[0].severity == Severity.MEDIUM
+    assert fs[1].severity == Severity.INFO and "ssg-rl9" in fs[0].tool
+    sc = onboarding.OSCAP_SCRIPT
+    assert subprocess.run(["sh", "-n", "-c", sc]).returncode == 0
+    assert "--remediate" not in sc and "dnf -y -q remove" in sc and onboarding.HELPERS["run-oscap"] == sc

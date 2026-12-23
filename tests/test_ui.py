@@ -960,3 +960,28 @@ def test_activity_page_lists_jobs(env, monkeypatch):
     page = a.get("/jobs").text
     assert jid in page and "CIS benchmark" in page and "Activity" in page
     assert "Activity" in client("vic").get("/jobs").text                 # viewers can watch too
+
+
+def test_cis_linux_page_and_run(env, monkeypatch):
+    from test_adapters import OSCAP_OUT
+    from infrashield import adapters
+    db, client, tokens, app = env
+    a = client("alice")
+    s = Store(db)
+    s.upsert_asset(Asset(id="n1", host="10.0.0.1"))
+    assert "Not run yet" in a.get("/hosts/n1/cis-linux").text and "Open CIS Linux" in a.get("/hosts/n1").text
+    fs = adapters.parse_oscap(OSCAP_OUT, Asset(id="n1", host="10.0.0.1"))
+    seen = {}
+
+    async def fake_scan_all(assets, rules, tools=(), on_done=None, **kw):
+        seen["tools"], seen["profile"] = tools, adapters.OSCAP_INPUT
+        r = [scan.HostResult(x.id, True, "", fs) for x in assets]
+        for x in r:
+            on_done(x)
+        return r
+    monkeypatch.setattr(schedule.scanner, "scan_all", fake_scan_all)
+    out = wait_job(a, post(a, "/hosts/n1/cis-linux/scan", profile="cis").headers["location"])
+    assert seen == {"tools": ("oscap",), "profile": "cis"} and "1 pass, 1 fail" in out
+    page = a.get("/hosts/n1/cis-linux").text
+    assert "Failing items (1)" in page and "6.1.1" in page and "Install AIDE" in page and "50%" in page
+    assert 'value="cis" selected' in page

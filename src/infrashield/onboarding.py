@@ -80,6 +80,45 @@ LYNIS_SCRIPT = (
     "[ -s \"$W/report.dat\" ] || { echo 'ERROR Lynis produced no report' >&2; exit 6; }\n"
     "cat \"$W/report.dat\"\n"
 )
+# CIS benchmark for Linux with OpenSCAP and the SCAP Security Guide (ComplianceAsCode). Read-only evaluation
+# (never --remediate). Uses the distribution's own signed packages: if openscap-scanner or scap-security-guide is not
+# installed, the helper installs it for this run and removes it again afterwards. stdin (optional): the profile name,
+# default cis_server_l1. Prints OSCAP header, one RULE line per rule with its severity and CIS item numbers, then
+# oscap's per-rule results.
+OSCAP_PROFILES = ("cis_server_l1", "cis", "cis_workstation_l1", "cis_workstation_l2")
+OSCAP_SCRIPT = r"""PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PROF=''; read -r PROF 2>/dev/null || true
+case "$PROF" in cis_server_l1|cis|cis_workstation_l1|cis_workstation_l2) ;; *) PROF=cis_server_l1 ;; esac
+[ -r /etc/os-release ] && . /etc/os-release
+M=${VERSION_ID%%.*}
+case "${ID:-}" in
+  rocky) C="rl$M rhel$M" ;; almalinux) C="almalinux$M rhel$M" ;; rhel) C="rhel$M" ;; centos) C="cs$M rhel$M" ;; ol) C="ol$M" ;;
+  *) echo "ERROR CIS for Linux with OpenSCAP supports RHEL, Rocky, AlmaLinux, CentOS Stream and Oracle Linux; this is ${PRETTY_NAME:-unknown}" >&2; exit 5 ;;
+esac
+command -v dnf >/dev/null 2>&1 || { echo "ERROR dnf not found" >&2; exit 5; }
+W=$(mktemp -d /var/tmp/infrashield-oscap.XXXXXX); ADDED=''
+cleanup() { rm -rf "$W"; [ -z "$ADDED" ] || { dnf -y -q remove $ADDED >/dev/null 2>&1 && echo "INFO removed $ADDED again" >&2; }; }
+trap cleanup EXIT INT TERM HUP
+for pkg in openscap-scanner scap-security-guide; do
+  rpm -q "$pkg" >/dev/null 2>&1 && continue
+  dnf -y -q install "$pkg" </dev/null >/dev/null 2>&1 || { echo "ERROR could not install $pkg from the system repositories" >&2; exit 4; }
+  ADDED="$ADDED $pkg"; echo "INFO installed $pkg for this scan; it is removed when the scan ends" >&2
+done
+DS=''
+for c in $C; do [ -r "/usr/share/xml/scap/ssg/content/ssg-$c-ds.xml" ] && { DS="/usr/share/xml/scap/ssg/content/ssg-$c-ds.xml"; break; }; done
+[ -n "$DS" ] || { echo "ERROR no SCAP Security Guide content for ${PRETTY_NAME:-this system}" >&2; exit 5; }
+P=xccdf_org.ssgproject.content_profile_$PROF
+oscap info --profiles "$DS" 2>/dev/null | grep -q "^$P:" || { echo "ERROR profile $PROF is not in $(basename "$DS")" >&2; exit 5; }
+printf 'OSCAP\t%s\t%s\t%s\t%s\n' "$(oscap --version | head -1 | awk '{print $NF}')" "$(rpm -q --qf '%{version}' scap-security-guide)" "$(basename "$DS" -ds.xml)" "$PROF"
+awk '/<xccdf-1.2:Rule /{ id=$0; sub(/.*id="/,"",id); sub(/".*/,"",id); sv=$0; if (sv ~ /severity="/) {sub(/.*severity="/,"",sv); sub(/".*/,"",sv)} else sv="unknown"; refs="" }
+     /<xccdf-1.2:reference / && /cisecurity\.org\/benchmark/ { r=$0; sub(/.*">/,"",r); sub(/<.*/,"",r); refs=refs (refs?",":"") r }
+     /<xccdf-1.2:title/ && id && !t[id] { tt=$0; sub(/.*<xccdf-1.2:title[^>]*>/,"",tt); sub(/<.*/,"",tt); t[id]=tt }
+     /<\/xccdf-1.2:Rule>/ { if (id) printf "RULE\t%s\t%s\t%s\t%s\n", id, sv, refs, t[id]; id="" }' "$DS"
+oscap xccdf eval --profile "$P" --results "$W/r.xml" "$DS" 2>"$W/err" | tr -d '\r'
+rc=$?
+[ -s "$W/r.xml" ] || { echo "ERROR oscap did not finish: $(tail -1 "$W/err")" >&2; exit 6; }
+exit 0
+"""
 # Temporary kube-bench (CIS Kubernetes Benchmark, github.com/aquasecurity/kube-bench): each run downloads an official
 # release into a private temporary folder, verifies its checksum, runs it read-only on the node and deletes it.
 # The dashboard may send a newer official release on stdin ("VERSION SHA256_AMD64 SHA256_ARM64", from
@@ -168,6 +207,7 @@ HELPERS = {
     "run-kube-bench": KUBE_BENCH_SCRIPT,
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
     "run-lynis": LYNIS_SCRIPT,
+    "run-oscap": OSCAP_SCRIPT,
     "nginx-config": 'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\nexec nginx -T 2>/dev/null',
     "haproxy-config": (
         "cat /etc/haproxy/haproxy.cfg\n"

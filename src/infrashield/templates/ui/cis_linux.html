@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %} · {{ title }}{% endblock %}{% block body %}
+<div class="page-head"><div class="grow"><h1>CIS Benchmark for Linux · {{ a.id }}</h1>
+<p class="lead" style="margin:0">Checks this server against the <b>CIS Benchmark</b> with <a href="https://www.open-scap.org/" rel="noreferrer noopener">OpenSCAP</a> and the <a href="https://github.com/ComplianceAsCode/content" rel="noreferrer noopener">SCAP Security Guide</a>. Read-only: it never changes settings. If the two packages are missing, they are installed from the system's own repositories for the run and removed afterwards.</p></div>
+{% if role == 'admin' %}<form method="post" action="/hosts/{{ a.id }}/cis-linux/scan" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
+<select name="profile" aria-label="CIS profile">{% for p in profiles %}<option value="{{ p }}"{% if p == profile %} selected{% endif %}>{{ {'cis_server_l1': 'Server Level 1', 'cis': 'Server Level 2', 'cis_workstation_l1': 'Workstation Level 1', 'cis_workstation_l2': 'Workstation Level 2'}[p] }}</option>{% endfor %}</select>
+<button>{{ 'Run again' if cl.scan else 'Run CIS benchmark' }}</button></form>{% endif %}</div>
+<div class="tip"><b>Level 1</b> is the practical baseline that should not break normal use. <b>Level 2</b> is stricter (for example separate partitions and more auditing) and can affect applications. Supported: RHEL, Rocky, AlmaLinux, CentOS Stream and Oracle Linux 8 and 9. A run takes about 3–8 minutes.</div>
+{% if not cl.scan %}<div class="card empty"><h2>Not run yet</h2><p class="mut">{% if cl.gap %}The last try did not run: {{ cl.gap }}{% else %}Press <i>Run CIS benchmark</i>.{% endif %}</p></div>
+{% else %}{% set T = cl.tot %}
+<div class="kpis">
+<div class="kpi"><div class="donut" role="img" aria-label="{{ cl.pct }}% of checked items pass" style="background:conic-gradient(var(--good) 0 {{ cl.pct }}%, var(--critical) {{ cl.pct }}% 100%)"><b>{{ cl.pct }}%</b></div><div class="l">of checked items pass</div></div>
+<div class="kpi"><div class="n good-t">{{ T.pass }}</div><div class="l">Pass</div></div>
+<div class="kpi"><div class="n crit-t">{{ T.fail }}</div><div class="l">Fail</div></div>
+<div class="kpi"><div class="n med-t">{{ T.manual }}</div><div class="l">Check by hand</div></div>
+<div class="kpi"><div class="n mut">{{ T.info }}</div><div class="l">Not applicable</div></div></div>
+<p class="mut small">{{ cl.tool }} · <a href="/scans/{{ cl.scan }}">scan #{{ cl.scan }}</a></p>
+<div class="card"><table><thead><tr><th>CIS section</th><th style="width:45%">Result</th><th>Pass</th><th>Fail</th><th>By hand</th><th>N/A</th></tr></thead><tbody>
+{% for s in cl.sections %}<tr><td>Section {{ s.name }}</td><td><div class="seg" style="height:10px" role="img" aria-label="{{ s.pass }} pass, {{ s.fail }} fail">{% if s.pass %}<i class="cis-pass" style="flex:{{ s.pass }}"></i>{% endif %}{% if s.fail %}<i class="cis-fail" style="flex:{{ s.fail }}"></i>{% endif %}{% if s.manual %}<i class="cis-manual" style="flex:{{ s.manual }}"></i>{% endif %}{% if s.info %}<i class="cis-info" style="flex:{{ s.info }}"></i>{% endif %}</div></td>
+<td>{{ s.pass or '—' }}</td><td>{% if s.fail %}<b class="crit-t">{{ s.fail }}</b>{% else %}—{% endif %}</td><td>{{ s.manual or '—' }}</td><td class="mut">{{ s.info or '—' }}</td></tr>{% endfor %}</tbody></table>
+{% if cl.history|length > 1 %}<h3 style="margin-top:16px">Trend: items passing, per run</h3><div class="trend" role="img" aria-label="pass rate per run">{% for h in cl.history %}<a href="/scans/{{ h.scan }}" title="scan #{{ h.scan }} · {{ h.at }} · {{ h.pass }} pass, {{ h.fail }} fail"><i style="height:{{ [h.pct, 3]|max }}%"></i><span>{{ h.pct }}%</span></a>{% endfor %}</div>{% endif %}</div>
+<h2>Failing items ({{ cl.fails|length }})</h2>
+<p class="hint">Sorted by severity, then CIS item. Many of these are also InfraShield rules with an automatic fix: use <a href="/scans/{{ cl.scan }}">Fix vulnerabilities</a> from a host scan. Others (partitions, AIDE, audit rules, password policy) are planned changes for a person to make; test them on one server first.</p>
+<div class="card"><table><thead><tr><th>Severity</th><th>CIS item</th><th>Check</th><th>SCAP rule</th></tr></thead><tbody>
+{% for f in cl.fails %}<tr><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.expected[4:].replace(',', ', ') or '—' }}</td><td>{{ f.title }}</td><td class="mut small"><code>{{ f.rule_id[6:] }}</code></td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endblock %}

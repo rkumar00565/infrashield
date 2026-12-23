@@ -8,6 +8,7 @@ Parsers are pure functions so they can be tested against recorded output.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 
 from . import connectivity
@@ -15,10 +16,12 @@ from .models import Asset, Finding, Severity, Status
 from .redact import redact
 
 LYNIS_CMD = "sudo -n /usr/local/libexec/infrashield/run-lynis"
+OSCAP_CMD = "sudo -n /usr/local/libexec/infrashield/run-oscap"
+OSCAP_INPUT = "cis_server_l1"   # profile, set from the dashboard
 TRIVY_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy"
 TRIVY_IMAGES_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy-images"
 KUBE_BENCH_CMD = "sudo -n /usr/local/libexec/infrashield/run-kube-bench"
-ADAPTER_TIMEOUT = {"lynis": 600, "trivy": 900, "trivy-images": 2400, "kube-bench": 1800}
+ADAPTER_TIMEOUT = {"oscap": 1800, "lynis": 600, "trivy": 900, "trivy-images": 2400, "kube-bench": 1800}
 ADAPTER_MAX_OUTPUT = 60_000_000
 KUBE_BENCH_INPUT: str | None = None   # "VERSION SHA_AMD64 SHA_ARM64" chosen in Settings -> Scan tools; None = pinned release
 
@@ -66,6 +69,54 @@ def parse_lynis_report(text: str, asset: Asset) -> list[Finding]:
                            expected="higher is better", tool="lynis"))
     for f in out:
         f.tool = f"lynis {version}".strip()
+    return out
+
+
+_OSCAP_STATUS = {"pass": Status.PASS, "fixed": Status.PASS, "fail": Status.FAIL, "notapplicable": Status.NOT_APPLICABLE,
+                 "notchecked": Status.NOT_TESTED, "informational": Status.NOT_TESTED, "error": Status.ERROR, "unknown": Status.ERROR}
+_OSCAP_SEV = {"high": Severity.HIGH, "medium": Severity.MEDIUM, "low": Severity.LOW}
+
+
+def _cis_key(ref: str) -> list[int]:
+    return [int(x) if x.isdigit() else 0 for x in ref.split(".")]
+
+
+def parse_oscap(text: str, asset: Asset) -> list[Finding]:
+    """run-oscap output: OSCAP header, RULE lines (id, severity, CIS refs, title), then oscap's Title/Rule/Result blocks.
+
+    One finding per evaluated rule: rule OSCAP-<rule name>, component 'CIS <first item>' (section number first), the CIS
+    item numbers in `expected` ('cis:1.2.3,1.2.4'). Pass / fail / not applicable / not checked map to the usual statuses.
+    """
+    meta, rules, out = {}, {}, []
+    rid = None
+    for line in text.splitlines():
+        p = line.split("\t")
+        if p[0] == "OSCAP" and len(p) >= 5:
+            meta = {"oscap": p[1], "ssg": p[2], "content": p[3], "profile": p[4]}
+        elif p[0] == "RULE" and len(p) >= 5:
+            refs = sorted({r for r in p[3].split(",") if re.fullmatch(r"\d+(\.\d+)*", r)}, key=_cis_key)
+            rules[p[1]] = (p[2], refs, p[4])
+        elif p[0] == "Rule" and len(p) > 1:
+            rid = p[1].strip()
+        elif p[0] == "Result" and len(p) > 1 and rid:
+            res = p[1].strip()
+            sev_name, refs, title = rules.get(rid, ("unknown", [], rid))
+            st = _OSCAP_STATUS.get(res)
+            if st is not None:
+                short = rid.replace("xccdf_org.ssgproject.content_rule_", "")
+                first = refs[0] if refs else ""
+                out.append(Finding(
+                    asset_id=asset.id, rule_id=f"OSCAP-{short}"[:120], status=st,
+                    severity=_OSCAP_SEV.get(sev_name, Severity.INFO) if st == Status.FAIL else Severity.INFO,
+                    title=redact(title)[:300], component=f"CIS {first}" if first else "CIS (no item number)",
+                    actual=res, expected="cis:" + ",".join(refs), evidence=f"SCAP rule {short}",
+                    tool=""))
+            rid = None
+    if not meta:
+        raise ValueError("OpenSCAP printed no results header")
+    tool = f"openscap {meta['oscap']} · ssg {meta['ssg']} {meta['content']} · {meta['profile']}"
+    for f in out:
+        f.tool = tool
     return out
 
 
@@ -247,6 +298,8 @@ def parse_kube_bench(text: str, asset: Asset) -> list[Finding]:
 
 
 async def run_adapter(conn, asset: Asset, tool: str, input: str | None = None) -> list[Finding]:
+    if tool == "oscap" and input is None:
+        input = (OSCAP_INPUT or "cis_server_l1") + "\n"
     if tool == "kube-bench" and input is None:
         input = (KUBE_BENCH_INPUT or "") + "\n"
     if tool not in ADAPTERS:
@@ -255,6 +308,14 @@ async def run_adapter(conn, asset: Asset, tool: str, input: str | None = None) -
         # Trivy need not be installed: the helpers then use a temporary, checksum-verified copy and delete it after.
         cmd, parser = ADAPTERS[tool]
         r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT, input=input)
+        if tool == "oscap" and r.exit_status != 0 and asset.username != "infrashield" and \
+                (_helper_missing(r.stderr) or "not found" in (r.stderr or "")):
+            from .onboarding import OSCAP_SCRIPT
+            r = await connectivity.run(conn, "sudo -n sh -c " + shlex.quote(OSCAP_SCRIPT), timeout=ADAPTER_TIMEOUT[tool],
+                                       max_output=ADAPTER_MAX_OUTPUT, input=input)
+        if tool == "oscap" and r.exit_status != 0:
+            err = [l for l in (r.stderr or "").strip().splitlines() if l.startswith("ERROR")] or (r.stderr or "").strip().splitlines()
+            return [_gap(asset, tool, (err[-1] if err else f"exit {r.exit_status}")[:300])]
         if tool == "lynis" and r.exit_status != 0 and asset.username != "infrashield":
             from .onboarding import LYNIS_SCRIPT                      # old helper or none: run the current one directly
             r = await connectivity.run(conn, "sudo -n sh -c " + shlex.quote(LYNIS_SCRIPT), timeout=ADAPTER_TIMEOUT[tool],
@@ -292,5 +353,5 @@ def _helper_missing(stderr: str) -> bool:
     return "command not found" in e or "password is required" in e or "not allowed" in e or "no such file" in e
 
 
-ADAPTERS = {"lynis": (LYNIS_CMD, parse_lynis_report), "trivy": (TRIVY_CMD, parse_trivy),
+ADAPTERS = {"oscap": (OSCAP_CMD, parse_oscap), "lynis": (LYNIS_CMD, parse_lynis_report), "trivy": (TRIVY_CMD, parse_trivy),
             "trivy-images": (TRIVY_IMAGES_CMD, parse_trivy_images), "kube-bench": (KUBE_BENCH_CMD, parse_kube_bench)}

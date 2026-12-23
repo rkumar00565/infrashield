@@ -494,7 +494,21 @@ Results show in the scan:
 
 The server needs outbound HTTPS to downloads.cisofy.com. Servers onboarded with the `infrashield` account need the onboarding script run again to get the new `run-lynis` helper; a sudo account such as `rocky` works straight away.
 
-**Lynis and CIS.** Lynis is a general hardening audit. It is **not** a CIS Benchmark scanner: its tests overlap with many CIS items (SSH, sysctl, permissions, accounts, logging), but it does not report CIS item numbers or CIS pass or fail. For CIS on Kubernetes, InfraShield uses kube-bench (above). InfraShield's own rules also follow CIS-style checks.
+**CIS Benchmark for Linux (OpenSCAP).** On a host page, press **Open CIS Linux**, choose a profile and press **Run CIS benchmark**.
+
+- **Profiles:** Server Level 1 (default), Server Level 2, Workstation Level 1, Workstation Level 2.
+- **What it does:** a read-only `oscap xccdf eval` with the [SCAP Security Guide](https://github.com/ComplianceAsCode/content) content for that distribution, for example `ssg-rl9` on Rocky 9. It never uses `--remediate`.
+- **Packages:** if `openscap-scanner` or `scap-security-guide` is missing, they are installed from the system's own repositories for the run and removed again afterwards.
+- **Supported:** RHEL, Rocky, AlmaLinux, CentOS Stream and Oracle Linux (8 and 9). Other systems show the reason it did not run.
+- **Time:** about 3–8 minutes per server.
+- **Results page:** pass rate, results per CIS section, the trend over runs, and every failing item with its **CIS item number**, severity and SCAP rule.
+- **Fixes:** many failing items are also InfraShield rules with an automatic fix. Others, such as partitions, AIDE, audit rules and password policy, are changes for a person to plan and test.
+
+Notes:
+- OpenSCAP checks that settings are written in the expected configuration files. InfraShield checks the value in effect. So the two can disagree, for example on a sysctl that is set at runtime but not in a file.
+- OpenSCAP does not know about Kubernetes: on a node it reports IP forwarding as failing, which Kubernetes needs.
+
+**Lynis and CIS.** Lynis is a general hardening audit. It is **not** a CIS Benchmark scanner: its tests overlap with many CIS items (SSH, sysctl, permissions, accounts, logging), but it does not report CIS item numbers or CIS pass or fail. For CIS on Linux, use the OpenSCAP page above; for CIS on Kubernetes, kube-bench. InfraShield's own rules also follow CIS-style checks.
 
 **Optional permanent install, for faster scans.** A permanent install skips the download each time. Use any one of these:
 
