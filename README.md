@@ -481,6 +481,21 @@ You do not need to install Trivy. When a scan needs it, the helper on the server
 
 The server needs outbound HTTPS to github.com and ghcr.io. Nothing stays installed.
 
+**Lynis, on every host scan.** Each **Scan this host** in the dashboard also runs a [Lynis](https://cisofy.com/lynis/) security audit (CISOfy). Lynis supports Linux, macOS, FreeBSD, OpenBSD, NetBSD, Solaris and AIX; on other systems the scan says it was skipped. If Lynis is already installed, InfraShield uses it. Otherwise it brings in Lynis the same way as Trivy:
+
+1. Downloads the pinned official release (3.1.7) from `downloads.cisofy.com` into a private temporary folder.
+2. Checks it against the built-in SHA-256 checksum.
+3. Runs a read-only `lynis audit system`.
+4. Deletes the folder.
+
+Results show in the scan:
+- each Lynis **warning** (medium) and **suggestion** (low), as `LYNIS-<test id>`;
+- the **hardening index**, for example 75/100, in the console and as `LYNIS-INDEX`.
+
+The server needs outbound HTTPS to downloads.cisofy.com. Servers onboarded with the `infrashield` account need the onboarding script run again to get the new `run-lynis` helper; a sudo account such as `rocky` works straight away.
+
+**Lynis and CIS.** Lynis is a general hardening audit. It is **not** a CIS Benchmark scanner: its tests overlap with many CIS items (SSH, sysctl, permissions, accounts, logging), but it does not report CIS item numbers or CIS pass or fail. For CIS on Kubernetes, InfraShield uses kube-bench (above). InfraShield's own rules also follow CIS-style checks.
+
 **Optional permanent install, for faster scans.** A permanent install skips the download each time. Use any one of these:
 
 - Answer yes to the setup prompt.

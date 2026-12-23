@@ -14,7 +14,7 @@ from . import connectivity
 from .models import Asset, Finding, Severity, Status
 from .redact import redact
 
-LYNIS_CMD = "sudo -n /usr/local/libexec/infrashield/run-lynis 2>/dev/null"
+LYNIS_CMD = "sudo -n /usr/local/libexec/infrashield/run-lynis"
 TRIVY_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy"
 TRIVY_IMAGES_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy-images"
 KUBE_BENCH_CMD = "sudo -n /usr/local/libexec/infrashield/run-kube-bench"
@@ -34,7 +34,7 @@ def _gap(asset: Asset, tool: str, why: str) -> Finding:
 
 def parse_lynis_report(text: str, asset: Asset) -> list[Finding]:
     """Parse Lynis report.dat style key=value output (warning[]=, suggestion[]=)."""
-    version = ""
+    version, index, done = "", None, 0
     out: list[Finding] = []
     for line in text.splitlines():
         key, sep, val = line.partition("=")
@@ -42,6 +42,10 @@ def parse_lynis_report(text: str, asset: Asset) -> list[Finding]:
             continue
         if key == "lynis_version":
             version = val.strip()
+        elif key == "hardening_index" and val.strip().isdigit():
+            index = int(val.strip())
+        elif key == "lynis_tests_done" and val.strip().isdigit():
+            done = int(val.strip())
         elif key in ("warning[]", "suggestion[]"):
             parts = val.split("|")
             test_id = parts[0].strip()
@@ -56,6 +60,10 @@ def parse_lynis_report(text: str, asset: Asset) -> list[Finding]:
                 title=desc, component="lynis", actual="warning" if warn else "suggestion",
                 evidence=redact(detail), tool="lynis",
             ))
+    if index is not None:
+        out.append(Finding(asset_id=asset.id, rule_id="LYNIS-INDEX", status=Status.NOT_APPLICABLE, severity=Severity.INFO,
+                           title="Lynis hardening index", component="lynis", actual=f"{index}/100 ({done} tests)",
+                           expected="higher is better", tool="lynis"))
     for f in out:
         f.tool = f"lynis {version}".strip()
     return out
@@ -245,10 +253,17 @@ async def run_adapter(conn, asset: Asset, tool: str, input: str | None = None) -
         raise ValueError(f"unknown tool '{tool}'")
     try:
         # Trivy need not be installed: the helpers then use a temporary, checksum-verified copy and delete it after.
-        if tool == "lynis" and not await _available(conn, tool):
-            return [_gap(asset, tool, "not installed on host")]
         cmd, parser = ADAPTERS[tool]
         r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT, input=input)
+        if tool == "lynis" and r.exit_status != 0 and asset.username != "infrashield":
+            from .onboarding import LYNIS_SCRIPT                      # old helper or none: run the current one directly
+            r = await connectivity.run(conn, "sudo -n sh -c " + shlex.quote(LYNIS_SCRIPT), timeout=ADAPTER_TIMEOUT[tool],
+                                       max_output=ADAPTER_MAX_OUTPUT)
+        if tool == "lynis" and r.exit_status != 0:
+            err = (r.stderr or "").strip().splitlines()
+            return [_gap(asset, tool, (err[-1] if err else f"exit {r.exit_status}")[:300] +
+                         ("" if asset.username != "infrashield" else
+                          " (refresh the server helpers: run the onboarding script's install again)"))]
         if tool == "kube-bench" and r.exit_status != 0 and _helper_missing(r.stderr):
             if asset.username == "infrashield":
                 return [_gap(asset, tool, "the run-kube-bench helper is not on this server yet: refresh the server helpers "

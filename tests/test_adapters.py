@@ -26,6 +26,7 @@ TRIVY = json.dumps({"Results": [{"Target": "ubuntu 22.04", "Vulnerabilities": [
 
 def test_lynis_parse():
     fs = adapters.parse_lynis_report(LYNIS, A)
+    fs = [f for f in fs if f.rule_id != "LYNIS-INDEX"]
     assert [f.rule_id for f in fs] == ["LYNIS-AUTH-9308", "LYNIS-AUTH-9286"]
     assert fs[0].severity == Severity.MEDIUM and fs[1].severity == Severity.LOW
     assert all(f.tool == "lynis 3.1.1" and f.status == Status.FAIL for f in fs)
@@ -94,3 +95,15 @@ def test_trivy_template_is_shell_safe():
     cmd = onboarding.HELPERS["run-trivy"]
     assert "'" not in onboarding.TRIVY_TEMPLATE                       # it sits inside single quotes in the helper
     assert subprocess.run(["sh", "-n", "-c", cmd], capture_output=True).returncode == 0
+
+
+def test_lynis_index_and_temporary_script():
+    import subprocess
+    from infrashield import onboarding
+    fs = adapters.parse_lynis_report(LYNIS + "hardening_index=67\nlynis_tests_done=250\n", A)
+    idx = next(f for f in fs if f.rule_id == "LYNIS-INDEX")
+    assert idx.actual == "67/100 (250 tests)" and idx.status == Status.NOT_APPLICABLE
+    sc = onboarding.LYNIS_SCRIPT
+    assert subprocess.run(["sh", "-n", "-c", sc]).returncode == 0
+    assert onboarding.LYNIS_SHA256 in sc and "sha256sum -c" in sc and "rm -rf" in sc and "downloads.cisofy.com" in sc
+    assert onboarding.HELPERS["run-lynis"] == sc

@@ -1474,7 +1474,7 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
 
         def work(log):
             st = Store(db_path)
-            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "trivy" if apps else "", only or None,
+            sid, down = schedule_mod.execute_scan(st, group or None, "production-safe", "lynis,trivy" if apps else "lynis", only or None,
                                                   on_event=log)
             st.audit(user, "scan.ui", f"scan {sid} {label}")
             log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))

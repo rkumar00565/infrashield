@@ -51,7 +51,7 @@ def test_rejects_bad_params(kw):
 def test_collectors_use_only_installed_helpers():
     used = set(re.findall(r"libexec/infrashield/([a-z0-9-]+)", " ".join(collectors.COLLECTORS.values())))
     from infrashield import adapters
-    used |= set(re.findall(r"libexec/infrashield/([a-z0-9-]+)", adapters.LYNIS_CMD + adapters.TRIVY_CMD))
+    used |= set(re.findall(r"libexec/infrashield/([a-z0-9-]+)", adapters.LYNIS_CMD + " " + adapters.TRIVY_CMD))
     assert used and used <= set(onboarding.HELPERS)
 
 

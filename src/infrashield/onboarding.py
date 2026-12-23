@@ -53,6 +53,33 @@ TRIVY_BOOTSTRAP = (
     "  echo 'INFO using a temporary Trivy " + TRIVY_VERSION + "; it and its database are deleted when this scan ends' >&2\n"
     "fi\n"
 )
+# Temporary Lynis (CISOfy, a general security audit for Linux, macOS, BSD, Solaris and AIX): when Lynis is not
+# installed, each scan downloads the pinned official release from downloads.cisofy.com into a private temporary folder,
+# verifies its checksum, runs a read-only audit and deletes everything when it finishes. Prints report.dat on stdout.
+LYNIS_VERSION = "3.1.7"
+LYNIS_SHA256 = "b5314a07fd85fa3ffc7da57b508f0108ec3280d84e4af823f805d95cbbc2428c"
+LYNIS_SCRIPT = (
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+    "case \"$(uname -s)\" in Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX) ;; "
+    "*) echo \"ERROR Lynis does not support $(uname -s)\" >&2; exit 5 ;; esac\n"
+    "W=$(mktemp -d /var/tmp/infrashield-lynis.XXXXXX)\n"
+    "trap 'rm -rf \"$W\"' EXIT INT TERM HUP\n"
+    "if command -v lynis >/dev/null 2>&1; then\n"
+    "  lynis audit system --quick --quiet --no-colors --logfile /dev/null --report-file \"$W/report.dat\" >/dev/null 2>&1\n"
+    "else\n"
+    "  U=https://downloads.cisofy.com/lynis/lynis-" + LYNIS_VERSION + ".tar.gz\n"
+    "  { command -v curl >/dev/null 2>&1 && curl -fsSL --retry 2 -o \"$W/l.tgz\" \"$U\"; } || wget -q -O \"$W/l.tgz\" \"$U\" "
+    "|| { echo 'ERROR temporary Lynis: download failed (does this server reach downloads.cisofy.com?)' >&2; exit 4; }\n"
+    "  echo \"" + LYNIS_SHA256 + "  $W/l.tgz\" | sha256sum -c - >/dev/null 2>&1 || "
+    "{ echo 'ERROR temporary Lynis: checksum mismatch, not used' >&2; exit 4; }\n"
+    "  tar --no-same-owner -xzf \"$W/l.tgz\" -C \"$W\" && rm -f \"$W/l.tgz\" && chown -R 0:0 \"$W/lynis\" && chmod -R go-w \"$W/lynis\"\n"
+    "  echo 'INFO using a temporary Lynis " + LYNIS_VERSION + "; it is deleted when this scan ends' >&2\n"
+    "  (cd \"$W/lynis\" && ./lynis audit system --quick --quiet --no-colors --logfile /dev/null "
+    "--report-file \"$W/report.dat\" >/dev/null 2>&1)\n"
+    "fi\n"
+    "[ -s \"$W/report.dat\" ] || { echo 'ERROR Lynis produced no report' >&2; exit 6; }\n"
+    "cat \"$W/report.dat\"\n"
+)
 # Temporary kube-bench (CIS Kubernetes Benchmark, github.com/aquasecurity/kube-bench): each run downloads an official
 # release into a private temporary folder, verifies its checksum, runs it read-only on the node and deletes it.
 # The dashboard may send a newer official release on stdin ("VERSION SHA256_AMD64 SHA256_ARM64", from
@@ -140,7 +167,7 @@ HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
     "run-kube-bench": KUBE_BENCH_SCRIPT,
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
-    "run-lynis": "exec lynis audit system --quick --quiet --no-colors --logfile /dev/null --report-file /dev/stdout",
+    "run-lynis": LYNIS_SCRIPT,
     "nginx-config": 'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\nexec nginx -T 2>/dev/null',
     "haproxy-config": (
         "cat /etc/haproxy/haproxy.cfg\n"
