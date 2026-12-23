@@ -86,6 +86,14 @@ Screenshots use demo data (fake hosts `web1`, `node1`, cluster `k1`, admins `ali
 **CIS Kubernetes Benchmark**: kube-bench results per node and CIS section, with pass rate, trend and the failing checks.
 ![CIS benchmark](docs/screenshots/cis.png)
 
+**CIS Fix now.** Tick the fixes to apply (safe ones are ticked already), confirm the *needs your OK* ones, and press **Fix now**. Each fix is applied the engine's way, with a health check, a backup and a rollback if the engine does not come back healthy:
+
+![CIS Fix now](docs/screenshots/cis-fix.png)
+
+**Help: accounts and permissions.** Which account InfraShield needs on each server, for scans and for fixes:
+
+![Help: accounts and permissions](docs/screenshots/help.png)
+
 ### Open the UI by the server's IP address
 
 By default the UI only listens on the machine it runs on (`127.0.0.1`). To open it from another computer using the server's IP:
