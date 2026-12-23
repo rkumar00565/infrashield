@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %} · Help{% endblock %}{% block body %}
 <h1>Help &amp; guide</h1>
 <p class="lead">InfraShield checks your Linux servers, web servers and Kubernetes clusters against security best practice, then helps you fix what it finds. Everything is read-only until you explicitly approve a fix.</p>
-<div class="toc"><a href="#start">Quick start</a><a href="#words">Words</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#fix">Fixing safely</a><a href="#k8sfix">Kubernetes fixes</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
+<div class="toc"><a href="#start">Quick start</a><a href="#words">Words</a><a href="#pages">Pages</a><a href="#severity">Severity &amp; results</a><a href="#access">Accounts &amp; permissions</a><a href="#fix">Fixing safely</a><a href="#k8sfix">Kubernetes fixes</a><a href="#roles">Roles</a><a href="#faq">Troubleshooting</a><a href="#security">Security promises</a></div>
 
 <div class="card" id="start"><h2>Quick start (about 10 minutes)</h2>
 <p class="mut">InfraShield looks at your servers and Kubernetes clusters, tells you what is unsafe, and can fix some of it safely. It only <b>reads</b> until you approve a fix.</p>
@@ -45,6 +45,24 @@
 <dt>FAIL</dt><dd>The check ran and the system does not meet it.</dd>
 <dt>NOT TESTED / ERROR</dt><dd>InfraShield could not read the data (missing helper, permissions, tool absent). These are <b>never counted as passing</b>. Re-run onboarding on the host if you see many.</dd>
 <dt>Not applicable</dt><dd>The check does not apply (for example NGINX rules on a server without NGINX). These are hidden from reports.</dd></dl></div>
+
+<div class="card" id="access"><h2>Which account InfraShield needs on your servers</h2>
+<p>InfraShield always logs in with its SSH key only. It never asks for, stores or uses a password, and it refuses <code>root</code>. Pick one of two options per host.</p>
+<h3>Option 1: dedicated accounts (recommended for client servers)</h3>
+<p>Created by the onboarding script: <code>sudo sh infrashield-onboard.sh install</code>.</p>
+<table><thead><tr><th>Account</th><th>Used for</th><th>What it may do</th></tr></thead><tbody>
+<tr><td><code>infrashield</code></td><td>Scans</td><td>A normal user that logs in with the key only. Its sudo is limited to a fixed list of <b>read-only helpers</b> in <code>/usr/local/libexec/infrashield/</code> (read the SSH settings, list security updates, list firewalld's open ports, run kube-bench, Lynis and Trivy). It cannot run anything else as root, so a scan cannot change the server.</td></tr>
+<tr><td><code>infrashield-fix</code></td><td>Fixes</td><td><b>Off by default.</b> The server owner turns it on with <code>enable-remediation</code> and off with <code>disable-remediation</code>. Its sudo allows exactly one command: the <code>apply</code> helper (check, apply, rollback). That helper only makes allowlisted, reversible changes, with a backup first. It cannot make <b>CIS fixes</b>; use option 2 for those.</td></tr></tbody></table>
+<h3>Option 2: an existing account with sudo (for example <code>rocky</code>)</h3>
+<p>Set <b>SSH username</b> on the host page. That one account is used for scans <i>and</i> fixes, CIS fixes included.</p>
+<ul><li>The InfraShield public key in that account's <code>~/.ssh/authorized_keys</code>. The <i>Test connection</i> button shows the exact line to add.</li>
+<li><b>Passwordless</b> sudo, for example <code>rocky ALL=(ALL) NOPASSWD: ALL</code>.</li>
+<li>Trade-off: this account can do anything as root. Use it on servers your own team runs, and keep the key safe.</li></ul>
+<h3>Kubernetes clusters</h3>
+<ul><li><b>Scan:</b> a read-only kubeconfig. The setup script creates a narrow service account that can list resources but cannot read secrets.</li>
+<li><b>Fix:</b> a separate kubeconfig that is allowed to change resources, added on the cluster's fix page.</li>
+<li><b>CIS benchmark and image scans</b> run on each node over SSH, with option 1 or 2 above.</li></ul>
+<div class="tip"><b>Quick choice:</b> scan only → option 1 with fixes left off. Scan and host fixes → option 1, with fixes on while you fix. Scan, host fixes and CIS fixes → option 2.</div></div>
 
 <div class="card" id="fix"><h2>Fixing safely</h2>
 <p>Only findings marked <i>auto-fix</i> can be changed by InfraShield (sysctl, SSH daemon settings, file permissions). The flow is built so a mistake is hard:</p>

@@ -183,7 +183,7 @@ async def test_refusals(monkeypatch):
     with pytest.raises(ValueError, match="--reason"):
         await run_apply(s, plan, executor(), now=NOW.replace(hour=9), force_window=True)
     with pytest.raises(ValueError, match="older than 24 hours"):
-        await run_apply(s, plan, executor(), now=NOW + timedelta(days=2))
+        await run_apply(s, plan, executor(), now=datetime.now(timezone.utc) + timedelta(days=2))
     s.upsert_asset(Asset(id="a", host="10.0.0.9", host_key_fingerprint="SHA256:CHANGED", fix_key_path="/k"))
     with pytest.raises(ValueError, match="host key changed"):
         await run_apply(s, plan, executor())

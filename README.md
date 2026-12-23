@@ -97,6 +97,43 @@ infrashield ui serve --host 0.0.0.0 --tls-self-signed
 
 It prints the addresses to use, for example `https://203.0.113.10:8800`. The first time, the browser warns about the self-made certificate; accept it once (or use `--tls-cert FILE --tls-key FILE` with your own). Also open port 8800 in the server firewall, ideally only to your office or VPN addresses. If the port connects but no page appears, read the console: `ui serve` now logs every request (`--log-level info`, the default; `debug` for more) and says why a request was refused. `Invalid HTTP request received` means the browser used `https://` against a plain-HTTP UI, or the reverse. `Refused request with Host ...` means you must add `--allow-host`. Without TLS the UI shows a warning, because tokens would travel unencrypted. Any IP address works (including a public IP your cloud provider maps to the server); a host name must be added with `--allow-host NAME`.
 
+## Accounts and permissions on your servers
+
+InfraShield always logs in with its SSH key only. It never asks for, stores or uses a password, and it refuses `root`. Pick one of two options per host.
+
+### Option 1: dedicated accounts (recommended for client servers)
+
+The onboarding script creates them: `sudo sh infrashield-onboard.sh install`.
+
+| Account | Used for | What it may do |
+|---|---|---|
+| `infrashield` | Scans | A normal user that logs in with the key only. Its sudo is limited to a fixed list of **read-only helpers** in `/usr/local/libexec/infrashield/`, which are root-owned and checked with `visudo`. Examples: read the sshd config, list security updates, list firewalld's open ports, run kube-bench, Lynis and Trivy. It cannot run anything else as root, so a scan cannot change the server. |
+| `infrashield-fix` | Fixes | **Off by default.** `enable-remediation` turns it on and `disable-remediation` turns it off. Its sudo allows exactly one command: the `apply` helper (check, apply or rollback). That helper only makes allowlisted, reversible changes, with a backup first. It **cannot make CIS fixes**; use option 2 for those. |
+
+### Option 2: an existing account with sudo (for example `rocky`)
+
+Set **SSH username** on the host page. That one account is used for scans *and* fixes, CIS fixes included.
+
+| Need | Detail |
+|---|---|
+| Login | The InfraShield public key in that account's `~/.ssh/authorized_keys`. **Test connection** shows the exact line to add. |
+| sudo | **Passwordless**, for example `rocky ALL=(ALL) NOPASSWD: ALL` |
+| Not allowed | `root` |
+
+Trade-off: the account can do anything as root. Use it on servers your own team runs, and keep the key safe.
+
+### Kubernetes clusters
+
+- **Scan:** a read-only kubeconfig. The setup script creates a narrow service account that can list resources but cannot read secrets.
+- **Fix:** a separate kubeconfig that is allowed to change resources, added on the cluster's fix page.
+- **CIS benchmark and container-image scans** run on each node over SSH, with option 1 or 2.
+
+### Quick choice
+
+- **Scan only:** option 1 with fixes left off.
+- **Scan and host fixes:** option 1, with fixes on while you fix.
+- **Scan, host fixes and CIS fixes:** option 2, a dedicated sudo account.
+
 ## Where things run
 
 | Machine | What runs there |
