@@ -906,3 +906,41 @@ def test_cluster_cis_page_without_nodes(env):
     Store(db).upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
     assert "No node hosts yet" in a.get("/clusters/k1/cis").text
     assert post(a, "/clusters/k1/cis/scan").headers["location"] == "/clusters/k1/cis"
+
+
+def test_cis_fix_now_applies_and_rescans(env, monkeypatch):
+    from test_kubebench import DATA
+    from infrashield import adapters, cisfix
+    db, client, tokens, app = env
+    a = client("alice")
+    s = Store(db)
+    s.upsert_asset(Asset(id="n1", host="10.0.0.1", username="rocky", fix_username="rocky"))
+    fs = adapters.parse_kube_bench("ENGINE\tdist\tk3s\nENGINE\tcontrolplane\tyes\nKUBEBENCH\t0.17.0\tk3s-cis-1.11\n" + DATA,
+                                   Asset(id="n1", host="10.0.0.1"))
+    scan.persist(s, "production-safe", [scan.HostResult("n1", True, "", fs)], ("kube-bench",))
+    page = a.get("/hosts/n1/cis").text
+    assert "Fix now" in page and 'name="pick"' in page
+    fails = [f for f in fs if f.status.value == "FAIL" and cisfix.change_for({"dist": "k3s", "controlplane": "yes"}, f).auto]
+    assert fails
+    seen = {}
+
+    async def fake_apply(asset, p, changes, log):
+        seen["changes"] = [(c.key, c.pair) for c in changes]
+        log.line("n1: OK k3s healthy again")
+        return 0
+    monkeypatch.setattr(cisfix, "apply", fake_apply)
+
+    async def fake_scan_all(assets, rules, tools=(), on_done=None, **kw):
+        seen["rescan"] = tools
+        r = [scan.HostResult(x.id, True, "", fs) for x in assets]
+        for x in r:
+            on_done(x)
+        return r
+    monkeypatch.setattr(schedule.scanner, "scan_all", fake_scan_all)
+    f = fails[0]
+    r = post(a, "/hosts/n1/cis/fix", pick=f"n1|{f.rule_id}")
+    if f.expected.split("|")[1] == "confirm":                       # needs the OK box
+        assert r.headers["location"] == "/hosts/n1/cis"
+        r = post(a, "/hosts/n1/cis/fix", pick=f"n1|{f.rule_id}", ok_risky="1")
+    out = wait_job(a, r.headers["location"])
+    assert seen["changes"] and seen["rescan"] == ("kube-bench",) and "healthy again" in out

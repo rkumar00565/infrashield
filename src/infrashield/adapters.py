@@ -233,7 +233,7 @@ def parse_kube_bench(text: str, asset: Asset) -> list[Finding]:
                 + (f", datastore: {engine['datastore']}" if engine.get("datastore") else ""))
         out.append(Finding(asset_id=asset.id, rule_id="KB-ENGINE", status=Status.NOT_APPLICABLE, severity=Severity.INFO,
                            title="Kubernetes engine on this node", component="engine", actual=desc,
-                           expected=e, evidence=f"config: {engine.get('config', '')}; listening ports: {engine.get('ports', '')}",
+                           expected=json.dumps(engine), evidence=f"config: {engine.get('config', '')}; listening ports: {engine.get('ports', '')}",
                            tool=out[0].tool))
     return out
 

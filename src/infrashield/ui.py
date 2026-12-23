@@ -33,7 +33,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import adapters, compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
+from . import cisfix, adapters, compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
 from . import kubebench, report as reporting, schedule as schedule_mod
 from .models import Asset, Cluster, Severity, Status
 from .store import Store
@@ -977,10 +977,13 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             sections: dict[str, dict] = {}
             adjusted = [f for f in fs if f.actual.startswith("InfraShield:")]
             out["adjusted"].extend(adjusted)
+            engine_d = cisfix.engine_of(eng)
             for f in fs:
                 role, verdict, why = (f.expected.split("|", 2) + ["", ""])[:3]
                 for k, v in (("role", role), ("verdict", verdict), ("why", why)):   # view-only extras for the page
                     object.__setattr__(f, k, v)
+                if f.status == Status.FAIL:
+                    object.__setattr__(f, "fix", cisfix.change_for(engine_d, f))
                 key = {"PASS": "pass", "FAIL": "fail", "NOT_TESTED": "manual"}.get(f.status.value, "info")
                 sec = sections.setdefault(f.component, {"name": f.component, "role": f.role, "pass": 0, "fail": 0, "manual": 0, "info": 0})
                 sec[key] += 1
@@ -1044,6 +1047,72 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
                            "cluster once, then run the CIS benchmark.", "err")
             return go(f"/clusters/{cid}/cis")
         return cis_run(user, nodes, f"/clusters/{cid}/cis")
+
+    def cis_fix(request: Request, user: str, targets: list[Asset], picks: list[str], ok_risky: bool, back: str):
+        s = store()
+        summ = cis_summary(s, targets)
+        chosen = {tuple(x.split("|", 1)) for x in picks if "|" in x}
+        by_node: dict[str, list] = {}
+        skipped = []
+        for f in summ["fails"]:
+            if (f.asset_id, f.rule_id) not in chosen:
+                continue
+            c = f.fix
+            if not c.auto:
+                skipped.append(f"{f.rule_id[3:]} on {f.asset_id}: {c.reason}")
+            elif c.verdict == "confirm" and not ok_risky:
+                skipped.append(f"{f.rule_id[3:]} on {f.asset_id}: needs your OK (tick 'I have read what it can affect')")
+            else:
+                by_node.setdefault(f.asset_id, []).append(c)
+        if not by_node:
+            flash(request, "Nothing to apply. " + ("; ".join(skipped) if skipped else "Tick the checks to fix first."), "err")
+            return go(back)
+        hosts = {a.id: a for a in targets}
+
+        def work(log):
+            st = Store(db_path)
+            for line in skipped:
+                log.line(f"Skipped {line}")
+            changed = []
+            for i, (aid, changes) in enumerate(by_node.items()):
+                a = hosts[aid]
+                eng = cisfix.engine_of(next((f for f in (latest_with(st, aid, lambda f: f.rule_id == 'KB-ENGINE') or (0, []))[1]
+                                             if f.rule_id == "KB-ENGINE"), None))
+                log.progress(i, len(by_node), f"{aid}: {len(changes)} change(s), one restart")
+                for c in changes:
+                    log.line(f"{aid}: {c.rule_id[3:]} {c.key}: {c.pair}  [{c.verdict}]")
+                rc = asyncio.run(cisfix.apply(a, cisfix.NodePlan(aid, eng), changes, log))
+                st.audit(user, "cis.fix", f"{aid} {' '.join(c.rule_id for c in changes)} exit={rc}")
+                if rc == 0:
+                    changed.append(a)
+                elif rc == 2:
+                    log.problem(f"{aid}: not changed, the engine was not healthy before the fix")
+                elif rc == 3:
+                    log.line("    WHAT TO DO: the change was rolled back. Read the lines above, check the engine's logs "
+                             "(journalctl -u k3s / rke2-server), and fix by hand if the setting is needed.")
+            log.progress(len(by_node), len(by_node), "fixes done")
+            if changed:
+                log.line("Running the CIS benchmark again to confirm …")
+                sid, _ = schedule_mod.execute_scan(st, None, "production-safe", "kube-bench", ",".join(a.id for a in changed), on_event=log)
+                log.line(f"Scan {sid} saved")
+            return back
+        return go(f"/jobs/{jobs.start('CIS fix on ' + ', '.join(by_node), user, work, back=back)}")
+
+    @app.post("/hosts/{host_id}/cis/fix")
+    async def host_cis_fix(request: Request, host_id: str, user: str = Depends(admin)):
+        form = await request.form()
+        a = get_host(store(), host_id)
+        return cis_fix(request, user, [a], form.getlist("pick"), bool(form.get("ok_risky")), f"/hosts/{host_id}/cis")
+
+    @app.post("/clusters/{cid}/cis/fix")
+    async def cluster_cis_fix(request: Request, cid: str, user: str = Depends(admin)):
+        form = await request.form()
+        s = store()
+        get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        nodes = cluster_nodes(s, s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None)
+        return cis_fix(request, user, nodes, form.getlist("pick"), bool(form.get("ok_risky")), f"/clusters/{cid}/cis")
 
     @app.get("/hosts/{host_id}/cis")
     def host_cis(request: Request, host_id: str, user: str = Depends(viewer)):

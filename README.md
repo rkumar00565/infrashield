@@ -480,6 +480,21 @@ InfraShield checks Kubernetes nodes against the **CIS Kubernetes Benchmark** wit
   - **needs your OK**, with what it can break: `anonymous-auth=false` breaks unauthenticated health checks, `service-account-extend-token-expiration=false` breaks old tokens, `read-only-port=0` breaks old metrics scrapers;
   - **blocked**, for example `protect-kernel-defaults=true`, which stops the kubelet unless the kernel sysctls are set first.
 
+**Fix now (CIS).** On the CIS page, tick the failing checks to fix and press **Fix now**. *Safe* fixes are ticked already. *Needs your OK* fixes also need the box *I have read What it can affect*. On **k3s, RKE2 and MicroK8s**, InfraShield then, for each node, over SSH with the host's sudo account:
+1. checks the engine and the API are healthy, and changes nothing if they are not;
+2. backs up the file to `/var/lib/infrashield/cis-backup-<time>/`;
+3. adds the setting the engine's own way: one line in the existing `kube-apiserver-arg:` / `kubelet-arg:` list of `config.yaml`, never a second key, or the MicroK8s args file;
+4. restarts the engine **once**, waits up to 3 minutes for it to be healthy, and checks the flag is in use;
+5. if it does not come back healthy, **puts the backup back and restarts again by itself**;
+6. runs the CIS benchmark again, so the page shows the new result.
+
+Every step is shown in the live console and recorded in the audit log. Some fixes are never applied automatically; their steps are shown instead:
+- *blocked* fixes;
+- fixes whose value the benchmark leaves to you;
+- kubeadm and managed clusters.
+
+The node's SSH username must be an account with passwordless sudo, for example `rocky`. The narrow `infrashield-fix` account cannot make CIS fixes.
+
 InfraShield never applies CIS fixes itself. A person makes the change, then runs the benchmark again.
 
 *Manual* checks are ones the benchmark says a person must review; they are not failures. Results are show-only: nothing is changed. Each check is also saved as a finding (`KB-<number>`) in the scan, so it appears in scan results, exports and comparisons.
