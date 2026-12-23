@@ -116,6 +116,10 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
         raise ValueError("no assets or clusters match this schedule")
     tool_list = tuple(t.strip() for t in tools.split(",") if t.strip())
     rules = engine.load_rules()
+    if "kube-bench" in tool_list:
+        from . import adapters
+        pin = store.get_setting("kube_bench")
+        adapters.KUBE_BENCH_INPUT = f"{pin['version']} {pin['sha256']['amd64']} {pin['sha256']['arm64']}" if pin else None
     total, done = len(assets) + len(clusters), [0]
 
     def finished(r) -> None:
@@ -129,6 +133,12 @@ def execute_scan(store: Store, group: str | None, profile: str, tools: str, only
             for f in r.findings or []:
                 if f.rule_id == "IMAGE-SCAN-FAILED":
                     problem(f"{r.asset_id}: image {f.component} could not be scanned ({f.actual})")
+                elif f.rule_id == "KUBE-BENCH-AVAILABLE":
+                    problem(f"{r.asset_id}: CIS benchmark (kube-bench) did not run: {f.actual}")
+            kb = [f for f in r.findings or [] if f.rule_id.startswith("KB-")]
+            if kb:
+                on_event.line(f"{r.asset_id}: CIS benchmark {kb[0].tool}: {sum(f.status.value == 'PASS' for f in kb)} pass, "
+                              f"{sum(f.status.value == 'FAIL' for f in kb)} fail, {sum(f.status.value == 'NOT_TESTED' for f in kb)} manual")
         else:
             problem(f"{r.asset_id}: UNREACHABLE, not scanned ({r.detail[:120]})")
         on_event.progress(done[0], total, r.asset_id)

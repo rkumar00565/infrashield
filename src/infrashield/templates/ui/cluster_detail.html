@@ -10,6 +10,10 @@
 {% if findings %}<table style="margin-top:8px"><thead><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Detail</th></tr></thead><tbody>{% for f in findings %}<tr><td><span class="pill s-{{ f.severity.value }}">{{ f.severity.value }}</span></td><td>{{ f.rule_id }}</td><td>{{ f.title }}</td><td class="mut small">{{ f.actual[:140] }}</td></tr>{% endfor %}</tbody></table>{% elif row and row.scan %}<p class="mut">No failing checks.</p>{% else %}<p class="mut">Run a scan first.</p>{% endif %}</div></div>
 <div class="card step"><div><b>Fix</b><br><span class="mut">Each fix is analysed first: safe, needs your OK, or blocked with a suggestion.</span><br>
 <a class="btn" href="/clusters/{{ c.id }}/fix">Review and fix</a> <span class="pill {{ 'good' if has_key else '' }}">{{ 'write credential stored' if has_key else 'no write credential' }}</span></div></div></div>
+<h2>CIS Kubernetes Benchmark</h2><div class="card"><div class="row"><div class="grow">{% if cis and cis.scanned %}<b>{{ cis.pct }}%</b> of automated checks pass · <b class="crit-t">{{ cis.totals.fail }}</b> fail · {{ cis.totals.manual }} manual review
+<div class="seg" style="margin-top:8px;max-width:420px">{% for k in ('pass', 'fail', 'manual', 'info') %}{% if cis.totals[k] %}<i class="cis-{{ k }}" style="flex:{{ cis.totals[k] }}"></i>{% endif %}{% endfor %}</div>
+{% else %}<span class="mut">Check the cluster's nodes against the CIS Kubernetes Benchmark with kube-bench (read-only; the tool is removed afterwards).</span>{% endif %}</div>
+<a class="btn sec" href="/clusters/{{ c.id }}/cis">{{ 'CIS results →' if cis and cis.scanned else 'Open CIS benchmark' }}</a></div></div>
 {% if inv %}<h2>Container image vulnerabilities</h2><div class="card">
 {% if img and img.scanned %}<div class="row"><div class="grow"><b>{{ img.total }}</b> known vulnerabilities in <b>{{ img.images|length }}</b> images
 {% for k in sev_order %}{% if img.totals[k] %} <span class="pill s-{{ k }}">{{ img.totals[k] }} {{ k }}</span>{% endif %}{% endfor %}

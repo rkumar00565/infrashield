@@ -1,0 +1,1015 @@
+{
+ "Controls": [
+  {
+   "id": "1",
+   "version": "k3s-cis-1.24",
+   "detected_version": "none",
+   "text": "Control Plane Security Configuration",
+   "node_type": "master",
+   "tests": [
+    {
+     "section": "1.1",
+     "type": "",
+     "pass": 8,
+     "fail": 0,
+     "warn": 1,
+     "info": 12,
+     "desc": "Control Plane Node Configuration Files",
+     "results": [
+      {
+       "test_number": "1.1.11",
+       "test_desc": "Ensure that the etcd data directory permissions are set to 700 or more restrictive (Automated)",
+       "audit": "if [ \"$(journalctl -m -u k3s | grep -m1 'Managed etcd cluster' | wc -l)\" -gt 0 ]",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "On the etcd server node, get the etcd data directory, passed as an argument --data-dir,\nfrom the command 'ps -ef | grep etcd'.\nRun the below command (based on the etcd data directory found above). For example,\nchmod 700 /var/lib/etcd\n",
+       "test_info": [
+        "On the etcd server node, get the etcd data directory, passed as an argument --data-dir,\nfrom the command 'ps -ef | grep etcd'.\nRun the below command (based on the etcd data directory found above). For example,\nchmod 700 /var/lib/etcd\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "permissions has permissions 700, expected 700 or more restrictive"
+      },
+      {
+       "test_number": "1.1.14",
+       "test_desc": "Ensure that the admin.conf file ownership is set to root:root (Automated)",
+       "audit": "/bin/sh -c 'if test -e /var/lib/rancher/k3s/server/cred/admin.kubeconfig; then s",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Run the below command (based on the file location on your system) on the control plane node.\nFor example, chown root:root /var/lib/rancher/k3s/server/cred/admin.kubeconfig\n",
+       "test_info": [
+        "Run the below command (based on the file location on your system) on the control plane node.\nFor example, chown root:root /var/lib/rancher/k3s/server/cred/admin.kubeconfig\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'root:root' is equal to 'root:root'"
+      },
+      {
+       "test_number": "1.1.20",
+       "test_desc": "Ensure that the Kubernetes PKI certificate file permissions are set to 600 or more restrictive (Manual)",
+       "audit": "/bin/sh -c 'stat -c permissions=%a /var/lib/rancher/k3s/server/tls/*.crt'",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Run the below command (based on the file location on your system) on the master node.\nFor example,\nchmod -R 600 /var/lib/rancher/k3s/server/tls/*.crt\n",
+       "test_info": [
+        "Run the below command (based on the file location on your system) on the master node.\nFor example,\nchmod -R 600 /var/lib/rancher/k3s/server/tls/*.crt\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": true,
+       "expected_result": "permissions has permissions 644, expected 600 or more restrictive"
+      },
+      {
+       "test_number": "1.1.1",
+       "test_desc": "Ensure that the API server pod specification file permissions are set to 644 or more restrictive (Automated)",
+       "audit": "/bin/sh -c 'if test -e /etc/kubernetes/manifests/kube-apiserver.yaml; then stat ",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Not Applicable.\nBy default, K3s embeds the api server within the k3s process. There is no API server pod specification file.\n",
+       "test_info": [
+        "Not Applicable.\nBy default, K3s embeds the api server within the k3s process. There is no API server pod specification file.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      },
+      {
+       "test_number": "1.1.2",
+       "test_desc": "Ensure that the API server pod specification file ownership is set to root:root (Automated)",
+       "audit": "/bin/sh -c 'if test -e /etc/kubernetes/manifests/kube-apiserver.yaml; then stat ",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Not Applicable.\nBy default, K3s embeds the api server within the k3s process. There is no API server pod specification file.\n",
+       "test_info": [
+        "Not Applicable.\nBy default, K3s embeds the api server within the k3s process. There is no API server pod specification file.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      }
+     ]
+    },
+    {
+     "section": "1.2",
+     "type": "",
+     "pass": 19,
+     "fail": 2,
+     "warn": 10,
+     "info": 1,
+     "desc": "API Server",
+     "results": [
+      {
+       "test_number": "1.2.1",
+       "test_desc": "Ensure that the --anonymous-auth argument is set to false (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'anonymou",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --anonymous-auth argument to false. If it is set to true,\nedit the K3s config file /etc/rancher/k3s/config.yaml and remove anything similar to below.\nkube-apiserver-arg:\n  - \"anonymous-auth=true\"\n",
+       "test_info": [
+        "By default, K3s sets the --anonymous-auth argument to false. If it is set to true,\nedit the K3s config file /etc/rancher/k3s/config.yaml and remove anything similar to below.\nkube-apiserver-arg:\n  - \"anonymous-auth=true\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--anonymous-auth' is equal to 'false'"
+      },
+      {
+       "test_number": "1.2.2",
+       "test_desc": "Ensure that the --token-auth-file parameter is not set (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Follow the documentation and configure alternate mechanisms for authentication.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove anything similar to below.\nkube-apiserver-arg:\n  - \"token-auth-file=<path>\"\n",
+       "test_info": [
+        "Follow the documentation and configure alternate mechanisms for authentication.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove anything similar to below.\nkube-apiserver-arg:\n  - \"token-auth-file=<path>\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--token-auth-file' is not present"
+      },
+      {
+       "test_number": "1.2.14",
+       "test_desc": "Ensure that the admission control plugin ServiceAccount is set (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'ServiceA",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s does not set the --disable-admission-plugins to anything.\nFollow the documentation and create ServiceAccount objects as per your environment.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-apiserver-arg:\n  - \"disable-admission-plugins=ServiceAccount\"\n",
+       "test_info": [
+        "By default, K3s does not set the --disable-admission-plugins to anything.\nFollow the documentation and create ServiceAccount objects as per your environment.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-apiserver-arg:\n  - \"disable-admission-plugins=ServiceAccount\"\n"
+       ],
+       "status": "FAIL",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'ServiceAccount'\", output: \"\", error: exit status 1"
+      },
+      {
+       "test_number": "1.2.29",
+       "test_desc": "Ensure that the --etcd-cafile argument is set as appropriate (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'etcd-caf",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s automatically provides the etcd certificate authority file.\nIt is generated and located at /var/lib/rancher/k3s/server/tls/client-ca.crt.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-apiserver-arg:\n  - \"etcd-cafile=<path>\"\n",
+       "test_info": [
+        "By default, K3s automatically provides the etcd certificate authority file.\nIt is generated and located at /var/lib/rancher/k3s/server/tls/client-ca.crt.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-apiserver-arg:\n  - \"etcd-cafile=<path>\"\n"
+       ],
+       "status": "FAIL",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'etcd-cafile'\", output: \"\", error: exit status 1"
+      },
+      {
+       "test_number": "1.2.10",
+       "test_desc": "Ensure that the admission control plugin EventRateLimit is set (Manual)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'enable-a",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Follow the Kubernetes documentation and set the desired limits in a configuration file.\nThen, edit the K3s config file /etc/rancher/k3s/config.yaml and set the below parameters.\nkube-apiserver-arg:\n  - \"enable-admission-plugins=...,EventRateLimit,...\"\n  - \"admission-control-config-file=<path/to/configuration/file>\"\n",
+       "test_info": [
+        "Follow the Kubernetes documentation and set the desired limits in a configuration file.\nThen, edit the K3s config file /etc/rancher/k3s/config.yaml and set the below parameters.\nkube-apiserver-arg:\n  - \"enable-admission-plugins=...,EventRateLimit,...\"\n  - \"admission-control-config-file=<path/to/configuration/file>\"\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "'--enable-admission-plugins' has 'EventRateLimit'"
+      },
+      {
+       "test_number": "1.2.12",
+       "test_desc": "Ensure that the admission control plugin AlwaysPullImages is set (Manual)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'enable-a",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Permissive, per CIS guidelines,\n\"This setting could impact offline or isolated clusters, which have images pre-loaded and\ndo not have access to a registry to pull in-use images. This setting is not appropriate for\nclusters which use this configuration.\"\nEdit the K3s config file /etc/rancher/k3s/config.yaml and set the below parameter.\nkube-apiserver-arg:\n  - \"enable-admission-plugins=...,AlwaysPullImages,...\"\n",
+       "test_info": [
+        "Permissive, per CIS guidelines,\n\"This setting could impact offline or isolated clusters, which have images pre-loaded and\ndo not have access to a registry to pull in-use images. This setting is not appropriate for\nclusters which use this configuration.\"\nEdit the K3s config file /etc/rancher/k3s/config.yaml and set the below parameter.\nkube-apiserver-arg:\n  - \"enable-admission-plugins=...,AlwaysPullImages,...\"\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "'--enable-admission-plugins' has 'AlwaysPullImages'"
+      },
+      {
+       "test_number": "1.2.4",
+       "test_desc": "Ensure that the --kubelet-https argument is set to true (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Edit the API server pod specification file /etc/kubernetes/manifests/kube-apiserver.yaml\non the control plane node and remove the --kubelet-https parameter.\n",
+       "test_info": [
+        "Edit the API server pod specification file /etc/kubernetes/manifests/kube-apiserver.yaml\non the control plane node and remove the --kubelet-https parameter.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      }
+     ]
+    },
+    {
+     "section": "1.3",
+     "type": "",
+     "pass": 6,
+     "fail": 0,
+     "warn": 1,
+     "info": 0,
+     "desc": "Controller Manager",
+     "results": [
+      {
+       "test_number": "1.3.2",
+       "test_desc": "Ensure that the --profiling argument is set to false (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-controller-manager' | tail -n1 | grep ",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --profiling argument to false.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-controller-manager-arg:\n  - \"profiling=true\"\n",
+       "test_info": [
+        "By default, K3s sets the --profiling argument to false.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-controller-manager-arg:\n  - \"profiling=true\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--profiling' is equal to 'false'"
+      },
+      {
+       "test_number": "1.3.3",
+       "test_desc": "Ensure that the --use-service-account-credentials argument is set to true (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-controller-manager' | tail -n1 | grep ",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --use-service-account-credentials argument to true.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-controller-manager-arg:\n  - \"use-service-account-credentials=false\"\n",
+       "test_info": [
+        "By default, K3s sets the --use-service-account-credentials argument to true.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-controller-manager-arg:\n  - \"use-service-account-credentials=false\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--use-service-account-credentials' is not equal to 'false'"
+      },
+      {
+       "test_number": "1.3.1",
+       "test_desc": "Ensure that the --terminated-pod-gc-threshold argument is set as appropriate (Manual)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-controller-manager' | tail -n1 | grep ",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Edit the K3s config file /etc/rancher/k3s/config.yaml on the control plane node\nand set the --terminated-pod-gc-threshold to an appropriate threshold,\nkube-controller-manager-arg:\n  - \"terminated-pod-gc-threshold=10\"\n",
+       "test_info": [
+        "Edit the K3s config file /etc/rancher/k3s/config.yaml on the control plane node\nand set the --terminated-pod-gc-threshold to an appropriate threshold,\nkube-controller-manager-arg:\n  - \"terminated-pod-gc-threshold=10\"\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"journalctl -m -u k3s | grep 'Running kube-controller-manager' | tail -n1 | grep 'terminated-pod-gc-threshold'\", output: \"\", error: exit status 1"
+      }
+     ]
+    },
+    {
+     "section": "1.4",
+     "type": "",
+     "pass": 2,
+     "fail": 0,
+     "warn": 0,
+     "info": 0,
+     "desc": "Scheduler",
+     "results": [
+      {
+       "test_number": "1.4.1",
+       "test_desc": "Ensure that the --profiling argument is set to false (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-scheduler' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --profiling argument to false.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-scheduler-arg:\n  - \"profiling=true\"\n",
+       "test_info": [
+        "By default, K3s sets the --profiling argument to false.\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-scheduler-arg:\n  - \"profiling=true\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--profiling' is equal to 'false'"
+      },
+      {
+       "test_number": "1.4.2",
+       "test_desc": "Ensure that the --bind-address argument is set to 127.0.0.1 (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-scheduler' | tail -n1 | grep 'bind-add",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --bind-address argument to 127.0.0.1\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-scheduler-arg:\n  - \"bind-address=<IP>\"\n",
+       "test_info": [
+        "By default, K3s sets the --bind-address argument to 127.0.0.1\nIf this check fails, edit the K3s config file /etc/rancher/k3s/config.yaml and remove any lines like below.\nkube-scheduler-arg:\n  - \"bind-address=<IP>\"\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--bind-address' is equal to '127.0.0.1' OR '--bind-address' is not present"
+      }
+     ]
+    }
+   ],
+   "total_pass": 35,
+   "total_fail": 2,
+   "total_warn": 12,
+   "total_info": 13
+  },
+  {
+   "id": "2",
+   "version": "k3s-cis-1.24",
+   "detected_version": "none",
+   "text": "Etcd Node Configuration",
+   "node_type": "etcd",
+   "tests": [
+    {
+     "section": "2",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 7,
+     "info": 0,
+     "desc": "Etcd Node Configuration",
+     "results": [
+      {
+       "test_number": "2.1",
+       "test_desc": "Ensure that the --cert-file and --key-file arguments are set as appropriate (Automated)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "cat /etc/kubernetes/manifests/etcd.yaml",
+       "type": "",
+       "remediation": "If running on with sqlite or a external DB, etcd checks are Not Applicable.\nWhen running with embedded-etcd, K3s generates cert and key files for etcd.\nThese are located in /var/lib/rancher/k3s/server/tls/etcd/.\nIf this check fails, ensure that the configuration file /etc/kubernetes/manifests/etcd.yaml\nhas not been modified to use custom cert and key files.\n",
+       "test_info": [
+        "If running on with sqlite or a external DB, etcd checks are Not Applicable.\nWhen running with embedded-etcd, K3s generates cert and key files for etcd.\nThese are located in /var/lib/rancher/k3s/server/tls/etcd/.\nIf this check fails, ensure that the configuration file /etc/kubernetes/manifests/etcd.yaml\nhas not been modified to use custom cert and key files.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"cat /etc/kubernetes/manifests/etcd.yaml\", output: \"cat: /etc/kubernetes/manifests/etcd.yaml: No such file or directory\\n\", error: exit status 1"
+      },
+      {
+       "test_number": "2.2",
+       "test_desc": "Ensure that the --client-cert-auth argument is set to true (Automated)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "cat /etc/kubernetes/manifests/etcd.yaml",
+       "type": "",
+       "remediation": "If running on with sqlite or a external DB, etcd checks are Not Applicable.\nWhen running with embedded-etcd, K3s sets the --client-cert-auth parameter to true.\nIf this check fails, ensure that the configuration file /etc/kubernetes/manifests/etcd.yaml\nhas not been modified to disable client certificate authentication.\n",
+       "test_info": [
+        "If running on with sqlite or a external DB, etcd checks are Not Applicable.\nWhen running with embedded-etcd, K3s sets the --client-cert-auth parameter to true.\nIf this check fails, ensure that the configuration file /etc/kubernetes/manifests/etcd.yaml\nhas not been modified to disable client certificate authentication.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"cat /etc/kubernetes/manifests/etcd.yaml\", output: \"cat: /etc/kubernetes/manifests/etcd.yaml: No such file or directory\\n\", error: exit status 1"
+      }
+     ]
+    }
+   ],
+   "total_pass": 0,
+   "total_fail": 0,
+   "total_warn": 7,
+   "total_info": 0
+  },
+  {
+   "id": "3",
+   "version": "k3s-cis-1.24",
+   "detected_version": "none",
+   "text": "Control Plane Configuration",
+   "node_type": "controlplane",
+   "tests": [
+    {
+     "section": "3.1",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 1,
+     "info": 0,
+     "desc": "Authentication and Authorization",
+     "results": [
+      {
+       "test_number": "3.1.1",
+       "test_desc": "Client certificate authentication should not be used for users (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Alternative mechanisms provided by Kubernetes such as the use of OIDC should be\nimplemented in place of client certificates.\n",
+       "test_info": [
+        "Alternative mechanisms provided by Kubernetes such as the use of OIDC should be\nimplemented in place of client certificates.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "3.2",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 2,
+     "info": 0,
+     "desc": "Logging",
+     "results": [
+      {
+       "test_number": "3.2.1",
+       "test_desc": "Ensure that a minimal audit policy is created (Automated)",
+       "audit": "journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'audit-po",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Create an audit policy file for your cluster.\n",
+       "test_info": [
+        "Create an audit policy file for your cluster.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"journalctl -m -u k3s | grep 'Running kube-apiserver' | tail -n1 | grep 'audit-policy-file'\", output: \"\", error: exit status 1"
+      },
+      {
+       "test_number": "3.2.2",
+       "test_desc": "Ensure that the audit policy covers key security concerns (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Review the audit policy provided for the cluster and ensure that it covers\nat least the following areas,\n- Access to Secrets managed by the cluster. Care should be taken to only\n  log Metadata for requests to Secrets, ConfigMaps, and TokenReviews, in\n  order to avoid risk of logging sensitive data.\n- Modification of Pod and Deployment objects.\n- Use of `pods/exec`, `pods/portforward`, `pods/proxy` and `services/proxy`.\nFor most requests, minimally logging at the Metadata level is recommended\n(the most basic level of logging).\n",
+       "test_info": [
+        "Review the audit policy provided for the cluster and ensure that it covers\nat least the following areas,\n- Access to Secrets managed by the cluster. Care should be taken to only\n  log Metadata for requests to Secrets, ConfigMaps, and TokenReviews, in\n  order to avoid risk of logging sensitive data.\n- Modification of Pod and Deployment objects.\n- Use of `pods/exec`, `pods/portforward`, `pods/proxy` and `services/proxy`.\nFor most requests, minimally logging at the Metadata level is recommended\n(the most basic level of logging).\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    }
+   ],
+   "total_pass": 0,
+   "total_fail": 0,
+   "total_warn": 3,
+   "total_info": 0
+  },
+  {
+   "id": "4",
+   "version": "k3s-cis-1.24",
+   "detected_version": "none",
+   "text": "Worker Node Security Configuration",
+   "node_type": "node",
+   "tests": [
+    {
+     "section": "4.1",
+     "type": "",
+     "pass": 6,
+     "fail": 0,
+     "warn": 0,
+     "info": 4,
+     "desc": "Worker Node Configuration Files",
+     "results": [
+      {
+       "test_number": "4.1.3",
+       "test_desc": "If proxy kubeconfig file exists ensure permissions are set to 600 or more restrictive (Automated)",
+       "audit": "/bin/sh -c 'if test -e /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig; then sta",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Run the below command (based on the file location on your system) on the each worker node.\nFor example,\nchmod 600 /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig\n",
+       "test_info": [
+        "Run the below command (based on the file location on your system) on the each worker node.\nFor example,\nchmod 600 /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "permissions has permissions 600, expected 600 or more restrictive"
+      },
+      {
+       "test_number": "4.1.4",
+       "test_desc": "If proxy kubeconfig file exists ensure ownership is set to root:root (Automated)",
+       "audit": "stat -c %U:%G /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "Run the below command (based on the file location on your system) on the each worker node.\nFor example, chown root:root /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig\n",
+       "test_info": [
+        "Run the below command (based on the file location on your system) on the each worker node.\nFor example, chown root:root /var/lib/rancher/k3s/agent/kubeproxy.kubeconfig\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'root:root' is present"
+      },
+      {
+       "test_number": "4.1.1",
+       "test_desc": "Ensure that the kubelet service file permissions are set to 600 or more restrictive (Automated)",
+       "audit": "/bin/sh -c 'if test -e /etc/systemd/system/kubelet.service.d/10-kubeadm.conf; th",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Not Applicable.\nThe kubelet is embedded in the k3s process. There is no kubelet service file, all configuration is passed in as arguments at runtime.\n",
+       "test_info": [
+        "Not Applicable.\nThe kubelet is embedded in the k3s process. There is no kubelet service file, all configuration is passed in as arguments at runtime.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      },
+      {
+       "test_number": "4.1.2",
+       "test_desc": "Ensure that the kubelet service file ownership is set to root:root (Automated)",
+       "audit": "/bin/sh -c 'if test -e /etc/systemd/system/kubelet.service.d/10-kubeadm.conf; th",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Not Applicable.\nThe kubelet is embedded in the k3s process. There is no kubelet service file, all configuration is passed in as arguments at runtime.\n",
+       "test_info": [
+        "Not Applicable.\nThe kubelet is embedded in the k3s process. There is no kubelet service file, all configuration is passed in as arguments at runtime.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      }
+     ]
+    },
+    {
+     "section": "4.2",
+     "type": "",
+     "pass": 4,
+     "fail": 6,
+     "warn": 2,
+     "info": 1,
+     "desc": "Kubelet",
+     "results": [
+      {
+       "test_number": "4.2.5",
+       "test_desc": "Ensure that the --streaming-connection-idle-timeout argument is not set to 0 (Manual)",
+       "audit": "journalctl -m -u k3s -u k3s-agent | grep 'Running kubelet' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "If using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter to an appropriate value.\nkubelet-arg:\n  - \"streaming-connection-idle-timeout=5m\"\nIf using the command line, run K3s with --kubelet-arg=\"streaming-connection-idle-timeout=5m\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "If using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter to an appropriate value.\nkubelet-arg:\n  - \"streaming-connection-idle-timeout=5m\"\nIf using the command line, run K3s with --kubelet-arg=\"streaming-connection-idle-timeout=5m\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "'--streaming-connection-idle-timeout' is present OR '--streaming-connection-idle-timeout' is not present"
+      },
+      {
+       "test_number": "4.2.7",
+       "test_desc": "Ensure that the --make-iptables-util-chains argument is set to true (Automated)",
+       "audit": "journalctl -m -u k3s -u k3s-agent | grep 'Running kubelet' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "If using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter.\nkubelet-arg:\n  - \"make-iptables-util-chains=true\"\nIf using the command line, run K3s with --kubelet-arg=\"make-iptables-util-chains=true\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "If using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter.\nkubelet-arg:\n  - \"make-iptables-util-chains=true\"\nIf using the command line, run K3s with --kubelet-arg=\"make-iptables-util-chains=true\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n"
+       ],
+       "status": "PASS",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "'--make-iptables-util-chains' is present OR '--make-iptables-util-chains' is not present"
+      },
+      {
+       "test_number": "4.2.1",
+       "test_desc": "Ensure that the --anonymous-auth argument is set to false (Automated)",
+       "audit": "/bin/sh -c 'if test $(journalctl -m -u k3s -u k3s-agent | grep \"Running kubelet\"",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s sets the --anonymous-auth to false. If you have set this to a different value, you\nshould set it back to false. If using the K3s config file /etc/rancher/k3s/config.yaml, remove any lines similar to below.\nkubelet-arg:\n  - \"anonymous-auth=true\"\nIf using the command line, edit the K3s service file and remove the below argument.\n--kubelet-arg=\"anonymous-auth=true\"\nBased on your system, restart the k3s service. For example,\nsystemctl daemon-reload\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "By default, K3s sets the --anonymous-auth to false. If you have set this to a different value, you\nshould set it back to false. If using the K3s config file /etc/rancher/k3s/config.yaml, remove any lines similar to below.\nkubelet-arg:\n  - \"anonymous-auth=true\"\nIf using the command line, edit the K3s service file and remove the below argument.\n--kubelet-arg=\"anonymous-auth=true\"\nBased on your system, restart the k3s service. For example,\nsystemctl daemon-reload\nsystemctl restart k3s.service\n"
+       ],
+       "status": "FAIL",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"/bin/sh -c 'if test $(journalctl -m -u k3s -u k3s-agent | grep \\\"Running kubelet\\\" | wc -l) -gt 0; then journalctl -m -u k3s -u k3s-agent | grep \\\"Running kubelet\\\" | tail -n1 | grep \\\"anonymous-auth\\\" | grep -v grep; else echo \\\"--anonymous-auth=false\\\"; fi'\", output: \"\", error: exit status 1"
+      },
+      {
+       "test_number": "4.2.2",
+       "test_desc": "Ensure that the --authorization-mode argument is not set to AlwaysAllow (Automated)",
+       "audit": "/bin/sh -c 'if test $(journalctl -m -u k3s -u k3s-agent | grep \"Running kubelet\"",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "",
+       "remediation": "By default, K3s does not set the --authorization-mode to AlwaysAllow.\nIf using the K3s config file /etc/rancher/k3s/config.yaml, remove any lines similar to below.\nkubelet-arg:\n  - \"authorization-mode=AlwaysAllow\"\nIf using the command line, edit the K3s service file and remove the below argument.\n--kubelet-arg=\"authorization-mode=AlwaysAllow\"\nBased on your system, restart the k3s service. For example,\nsystemctl daemon-reload\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "By default, K3s does not set the --authorization-mode to AlwaysAllow.\nIf using the K3s config file /etc/rancher/k3s/config.yaml, remove any lines similar to below.\nkubelet-arg:\n  - \"authorization-mode=AlwaysAllow\"\nIf using the command line, edit the K3s service file and remove the below argument.\n--kubelet-arg=\"authorization-mode=AlwaysAllow\"\nBased on your system, restart the k3s service. For example,\nsystemctl daemon-reload\nsystemctl restart k3s.service\n"
+       ],
+       "status": "FAIL",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "failed to run: \"/bin/sh -c 'if test $(journalctl -m -u k3s -u k3s-agent | grep \\\"Running kubelet\\\" | wc -l) -gt 0; then journalctl -m -u k3s -u k3s-agent | grep \\\"Running kubelet\\\" | tail -n1 | grep \\\"authorization-mode\\\"; else echo \\\"--authorization-mode=Webhook\\\"; fi'\", output: \"\", error: exit status 1"
+      },
+      {
+       "test_number": "4.2.9",
+       "test_desc": "Ensure that the eventRecordQPS argument is set to a level which ensures appropriate event capture (Manual)",
+       "audit": "journalctl -m -u k3s -u k3s-agent | grep 'Running kubelet' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "/bin/cat /var/lib/kubelet/config.yaml",
+       "type": "",
+       "remediation": "By default, K3s sets the event-qps to 0. Should you wish to change this,\nIf using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter to an appropriate value.\nkubelet-arg:\n  - \"event-qps=<value>\"\nIf using the command line, run K3s with --kubelet-arg=\"event-qps=<value>\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "By default, K3s sets the event-qps to 0. Should you wish to change this,\nIf using the K3s config file /etc/rancher/k3s/config.yaml, set the following parameter to an appropriate value.\nkubelet-arg:\n  - \"event-qps=<value>\"\nIf using the command line, run K3s with --kubelet-arg=\"event-qps=<value>\".\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "'--event-qps' is present"
+      },
+      {
+       "test_number": "4.2.13",
+       "test_desc": "Ensure that the Kubelet only makes use of Strong Cryptographic Ciphers (Manual)",
+       "audit": "journalctl -m -u k3s -u k3s-agent | grep 'Running kubelet' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "/bin/cat /var/lib/kubelet/config.yaml",
+       "type": "",
+       "remediation": "If using a K3s config file /etc/rancher/k3s/config.yaml, edit the file to set `tlsCipherSuites` to\nkubelet-arg:\n  - \"tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305\"\nor to a subset of these values.\nIf using the command line, add the K3s flag --kubelet-arg=\"tls-cipher-suites=<same values as above>\"\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n",
+       "test_info": [
+        "If using a K3s config file /etc/rancher/k3s/config.yaml, edit the file to set `tlsCipherSuites` to\nkubelet-arg:\n  - \"tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305\"\nor to a subset of these values.\nIf using the command line, add the K3s flag --kubelet-arg=\"tls-cipher-suites=<same values as above>\"\nBased on your system, restart the k3s service. For example,\nsystemctl restart k3s.service\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "'--tls-cipher-suites' is present"
+      },
+      {
+       "test_number": "4.2.8",
+       "test_desc": "Ensure that the --hostname-override argument is not set (Automated)",
+       "audit": "journalctl -m -u k3s -u k3s-agent | grep 'Running kubelet' | tail -n1",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "skip",
+       "remediation": "Not Applicable.\nBy default, K3s does set the --hostname-override argument. Per CIS guidelines, this is to comply\nwith cloud providers that require this flag to ensure that hostname matches node names.\n",
+       "test_info": [
+        "Not Applicable.\nBy default, K3s does set the --hostname-override argument. Per CIS guidelines, this is to comply\nwith cloud providers that require this flag to ensure that hostname matches node names.\n"
+       ],
+       "status": "INFO",
+       "actual_value": "",
+       "scored": true,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as skip"
+      }
+     ]
+    }
+   ],
+   "total_pass": 10,
+   "total_fail": 6,
+   "total_warn": 2,
+   "total_info": 5
+  },
+  {
+   "id": "5",
+   "version": "k3s-cis-1.24",
+   "detected_version": "none",
+   "text": "Kubernetes Policies",
+   "node_type": "policies",
+   "tests": [
+    {
+     "section": "5.1",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 8,
+     "info": 0,
+     "desc": "RBAC and Service Accounts",
+     "results": [
+      {
+       "test_number": "5.1.1",
+       "test_desc": "Ensure that the cluster-admin role is only used where required (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Identify all clusterrolebindings to the cluster-admin role. Check if they are used and\nif they need this role or if they could use a role with fewer privileges.\nWhere possible, first bind users to a lower privileged role and then remove the\nclusterrolebinding to the cluster-admin role :\nkubectl delete clusterrolebinding [name]\n",
+       "test_info": [
+        "Identify all clusterrolebindings to the cluster-admin role. Check if they are used and\nif they need this role or if they could use a role with fewer privileges.\nWhere possible, first bind users to a lower privileged role and then remove the\nclusterrolebinding to the cluster-admin role :\nkubectl delete clusterrolebinding [name]\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      },
+      {
+       "test_number": "5.1.2",
+       "test_desc": "Minimize access to secrets (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Where possible, remove get, list and watch access to Secret objects in the cluster.\n",
+       "test_info": [
+        "Where possible, remove get, list and watch access to Secret objects in the cluster.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "5.2",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 13,
+     "info": 0,
+     "desc": "Pod Security Standards",
+     "results": [
+      {
+       "test_number": "5.2.1",
+       "test_desc": "Ensure that the cluster has at least one active policy control mechanism in place (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Ensure that either Pod Security Admission or an external policy control system is in place\nfor every namespace which contains user workloads.\n",
+       "test_info": [
+        "Ensure that either Pod Security Admission or an external policy control system is in place\nfor every namespace which contains user workloads.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      },
+      {
+       "test_number": "5.2.2",
+       "test_desc": "Minimize the admission of privileged containers (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Add policies to each namespace in the cluster which has user workloads to restrict the\nadmission of privileged containers.\n",
+       "test_info": [
+        "Add policies to each namespace in the cluster which has user workloads to restrict the\nadmission of privileged containers.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "5.3",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 2,
+     "info": 0,
+     "desc": "Network Policies and CNI",
+     "results": [
+      {
+       "test_number": "5.3.1",
+       "test_desc": "Ensure that the CNI in use supports NetworkPolicies (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "If the CNI plugin in use does not support network policies, consideration should be given to\nmaking use of a different plugin, or finding an alternate mechanism for restricting traffic\nin the Kubernetes cluster.\n",
+       "test_info": [
+        "If the CNI plugin in use does not support network policies, consideration should be given to\nmaking use of a different plugin, or finding an alternate mechanism for restricting traffic\nin the Kubernetes cluster.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      },
+      {
+       "test_number": "5.3.2",
+       "test_desc": "Ensure that all Namespaces have NetworkPolicies defined (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Follow the documentation and create NetworkPolicy objects as you need them.\n",
+       "test_info": [
+        "Follow the documentation and create NetworkPolicy objects as you need them.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "5.4",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 2,
+     "info": 0,
+     "desc": "Secrets Management",
+     "results": [
+      {
+       "test_number": "5.4.1",
+       "test_desc": "Prefer using Secrets as files over Secrets as environment variables (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "If possible, rewrite application code to read Secrets from mounted secret files, rather than\nfrom environment variables.\n",
+       "test_info": [
+        "If possible, rewrite application code to read Secrets from mounted secret files, rather than\nfrom environment variables.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      },
+      {
+       "test_number": "5.4.2",
+       "test_desc": "Consider external secret storage (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Refer to the Secrets management options offered by your cloud provider or a third-party\nsecrets management solution.\n",
+       "test_info": [
+        "Refer to the Secrets management options offered by your cloud provider or a third-party\nsecrets management solution.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "5.5",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 1,
+     "info": 0,
+     "desc": "Extensible Admission Control",
+     "results": [
+      {
+       "test_number": "5.5.1",
+       "test_desc": "Configure Image Provenance using ImagePolicyWebhook admission controller (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Follow the Kubernetes documentation and setup image provenance.\n",
+       "test_info": [
+        "Follow the Kubernetes documentation and setup image provenance.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    },
+    {
+     "section": "5.7",
+     "type": "",
+     "pass": 0,
+     "fail": 0,
+     "warn": 4,
+     "info": 0,
+     "desc": "General Policies",
+     "results": [
+      {
+       "test_number": "5.7.1",
+       "test_desc": "Create administrative boundaries between resources using namespaces (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Follow the documentation and create namespaces for objects in your deployment as you need\nthem.\n",
+       "test_info": [
+        "Follow the documentation and create namespaces for objects in your deployment as you need\nthem.\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      },
+      {
+       "test_number": "5.7.2",
+       "test_desc": "Ensure that the seccomp profile is set to docker/default in your Pod definitions (Manual)",
+       "audit": "",
+       "AuditEnv": "",
+       "AuditConfig": "",
+       "type": "manual",
+       "remediation": "Use `securityContext` to enable the docker/default seccomp profile in your pod definitions.\nAn example is as below:\n  securityContext:\n    seccompProfile:\n      type: RuntimeDefault\n",
+       "test_info": [
+        "Use `securityContext` to enable the docker/default seccomp profile in your pod definitions.\nAn example is as below:\n  securityContext:\n    seccompProfile:\n      type: RuntimeDefault\n"
+       ],
+       "status": "WARN",
+       "actual_value": "",
+       "scored": false,
+       "IsMultiple": false,
+       "expected_result": "",
+       "reason": "Test marked as a manual test"
+      }
+     ]
+    }
+   ],
+   "total_pass": 0,
+   "total_fail": 0,
+   "total_warn": 30,
+   "total_info": 0
+  }
+ ],
+ "Totals": {
+  "total_pass": 45,
+  "total_fail": 8,
+  "total_warn": 54,
+  "total_info": 18
+ }
+}

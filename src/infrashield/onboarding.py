@@ -53,8 +53,66 @@ TRIVY_BOOTSTRAP = (
     "  echo 'INFO using a temporary Trivy " + TRIVY_VERSION + "; it and its database are deleted when this scan ends' >&2\n"
     "fi\n"
 )
+# Temporary kube-bench (CIS Kubernetes Benchmark, github.com/aquasecurity/kube-bench): each run downloads an official
+# release into a private temporary folder, verifies its checksum, runs it read-only on the node and deletes it.
+# The dashboard may send a newer official release on stdin ("VERSION SHA256_AMD64 SHA256_ARM64", from
+# Settings -> Scan tools -> Check for updates); without that line the pinned release below is used.
+KUBE_BENCH_VERSION = "0.17.0"
+KUBE_BENCH_SHA256 = {"amd64": "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff",
+                     "arm64": "e711180a24be81e69dc6f18ca3f8ebeac2614b78696ffe26887d923b66a232c0"}
+KUBE_BENCH_SCRIPT = (
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/lib/rancher/rke2/bin\n"
+    "W=$(mktemp -d /var/tmp/infrashield-kb.XXXXXX)\n"
+    "trap 'rm -rf \"$W\"' EXIT INT TERM HUP\n"
+    "VER=''; S64=''; SARM=''\n"
+    "read -r VER S64 SARM 2>/dev/null || true\n"
+    "case \"$VER\" in ''|*[!0-9.]*) VER=''; esac\n"
+    "case \"$S64$SARM\" in *[!0-9a-f]*) VER='' ;; esac\n"
+    "if [ -z \"$VER\" ] || [ ${#S64} -ne 64 ] || [ ${#SARM} -ne 64 ]; then VER=" + KUBE_BENCH_VERSION
+    + "; S64=" + KUBE_BENCH_SHA256["amd64"] + "; SARM=" + KUBE_BENCH_SHA256["arm64"] + "; fi\n"
+    "case \"$(uname -m)\" in\n"
+    "  x86_64|amd64) A=linux_amd64; SUM=$S64 ;;\n"
+    "  aarch64|arm64) A=linux_arm64; SUM=$SARM ;;\n"
+    "  *) echo \"ERROR kube-bench: unsupported CPU $(uname -m)\" >&2; exit 4 ;;\n"
+    "esac\n"
+    "U=https://github.com/aquasecurity/kube-bench/releases/download/v$VER/kube-bench_${VER}_$A.tar.gz\n"
+    "{ command -v curl >/dev/null 2>&1 && curl -fsSL --retry 2 -o \"$W/kb.tgz\" \"$U\"; } || wget -q -O \"$W/kb.tgz\" \"$U\" "
+    "|| { echo 'ERROR kube-bench: download failed (does this server reach github.com?)' >&2; exit 4; }\n"
+    "echo \"$SUM  $W/kb.tgz\" | sha256sum -c - >/dev/null 2>&1 || { echo 'ERROR kube-bench: checksum mismatch, not used' >&2; exit 4; }\n"
+    "tar -xzf \"$W/kb.tgz\" -C \"$W\" && rm -f \"$W/kb.tgz\"\n"
+    "# pick the CIS benchmark that matches this distribution and Kubernetes version\n"
+    "P=''; V=''\n"
+    "if command -v k3s >/dev/null 2>&1; then P=k3s; V=$(k3s --version 2>/dev/null | sed -n 's/^k3s version v\\([0-9]*\\.[0-9]*\\).*/\\1/p' | head -n1)\n"
+    "elif command -v rke2 >/dev/null 2>&1; then P=rke2; V=$(rke2 --version 2>/dev/null | sed -n 's/^rke2 version v\\([0-9]*\\.[0-9]*\\).*/\\1/p' | head -n1)\n"
+    "fi\n"
+    "B=''\n"
+    "if [ -n \"$P\" ]; then\n"
+    "  # kube-bench's own table maps Kubernetes versions to CIS benchmarks; take the newest one that exists for this\n"
+    "  # distribution (e.g. k3s-cis-1.11) and is meant for this Kubernetes version or an older one\n"
+    "  B=$(awk '/^version_mapping:/ {m=1; next} m && /^[^ ]/ {m=0} m {gsub(/\"/, \"\"); sub(/:$/, \"\", $1); "
+    "if ($1 ~ /^[0-9]+[.][0-9]+$/) print $1, $2}' \"$W/cfg/config.yaml\" | sort -t. -k1,1n -k2,2n |\n"
+    "    while read -r kv cis; do\n"
+    "      if [ -d \"$W/cfg/$P-$cis\" ] && { [ -z \"$V\" ] || [ \"$(printf '%s\\n%s\\n' \"$kv\" \"$V\" | sort -t. -k1,1n -k2,2n | tail -n1)\" = \"$V\" ]; }; then\n"
+    "        echo \"$P-$cis\"\n"
+    "      fi\n"
+    "    done | tail -n1)\n"
+    "fi\n"
+    "# k3s/rke2 checks read the service journal dozens of times: read it once and serve those reads from a copy\n"
+    "if [ \"$P\" = k3s ] || [ \"$P\" = rke2 ]; then\n"
+    "  mkdir \"$W/shim\"\n"
+    "  journalctl -m -u $P --grep 'Running kube' --no-pager > \"$W/j1\" 2>/dev/null || true\n"
+    "  journalctl -m -u $P -u $P-agent --grep 'Running kube' --no-pager > \"$W/j2\" 2>/dev/null || true\n"
+    "  printf '#!/bin/sh\\ncase \"$*\" in\\n  \"-m -u %s\") exec cat \"%s/j1\" ;;\\n  \"-m -u %s -u %s-agent\") exec cat \"%s/j2\" ;;\\nesac\\nexec /usr/bin/journalctl \"$@\"\\n' "
+    "\"$P\" \"$W\" \"$P\" \"$P\" \"$W\" > \"$W/shim/journalctl\"\n"
+    "  chmod 755 \"$W/shim/journalctl\"; PATH=\"$W/shim:$PATH\"\n"
+    "fi\n"
+    "printf 'KUBEBENCH\\t%s\\t%s\\n' \"$VER\" \"${B:-auto}\"\n"
+    "cd \"$W\"\n"
+    "./kube-bench run --config-dir \"$W/cfg\" --config \"$W/cfg/config.yaml\" ${B:+--benchmark \"$B\"} --json 2>/dev/null"
+)
 HELPERS = {
     "sshd-config": 'exec "$(command -v sshd || echo /usr/sbin/sshd)" -T',
+    "run-kube-bench": KUBE_BENCH_SCRIPT,
     "empty-passwords": "exec awk -F: '($2==\"\"){print $1}' /etc/shadow",
     "run-lynis": "exec lynis audit system --quick --quiet --no-colors --logfile /dev/null --report-file /dev/stdout",
     "nginx-config": 'PATH="$PATH:/usr/sbin:/sbin:/usr/local/sbin"\nexec nginx -T 2>/dev/null',

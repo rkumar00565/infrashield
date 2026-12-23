@@ -83,6 +83,9 @@ Screenshots use demo data (fake hosts `web1`, `node1`, cluster `k1`, admins `ali
 **Fixes**: fixes saved for later (*Fixes not applied yet*), each with Open → Fix now. With `--four-eyes` this is *Action needed*, with a count in the menu.
 ![Fixes](docs/screenshots/fixes.png)
 
+**CIS Kubernetes Benchmark**: kube-bench results per node and CIS section, with pass rate, trend and the failing checks.
+![CIS benchmark](docs/screenshots/cis.png)
+
 ### Open the UI by the server's IP address
 
 By default the UI only listens on the machine it runs on (`127.0.0.1`). To open it from another computer using the server's IP:
@@ -440,6 +443,36 @@ The server needs outbound HTTPS to github.com and ghcr.io. Nothing stays install
 If Trivy is installed, InfraShield uses it. To remove the permanent install again, run `sudo sh infrashield-onboard.sh remove-tools`. This removes the packages, the repository files and the cache.
 
 **Container images in Kubernetes.** On a cluster page, press **Scan container images**. InfraShield connects to each of the cluster's nodes that is added as a host (matched by node IP or name) and runs the fixed `run-trivy-images` helper there. The helper lists the node's images with `crictl` and scans each one from the node's containerd, so no registry credentials are needed. If containerd no longer holds an image's layers, it reads that image from its public registry. Results show per image (with CVEs, filter and skip) and per pod. Nodes onboarded before this feature need the onboarding script re-run to get the new helper.
+
+### CIS Kubernetes Benchmark (kube-bench)
+
+InfraShield checks Kubernetes nodes against the **CIS Kubernetes Benchmark** with [kube-bench](https://github.com/aquasecurity/kube-bench) from Aqua Security. Like Trivy, it is brought in for the run and removed afterwards.
+
+**Run it.** Open a cluster page and press **Open CIS benchmark**, or open a node's host page and press **CIS benchmark**. Then press **Run CIS benchmark**. It runs on every node of the cluster that is added as a host. A live console shows progress. It takes about 1–3 minutes per node.
+
+**What happens on the node** (the `run-kube-bench` helper, read-only):
+1. Downloads an official kube-bench release from github.com into a private folder under `/var/tmp`, and checks it against its SHA-256 checksum. A mismatch stops the run.
+2. Picks the benchmark from kube-bench's own version table: the newest one for the node's distribution and Kubernetes version. For example, k3s 1.34 gets `k3s-cis-1.11` and RKE2 1.31 gets `rke2-cis-1.9`. Plain Kubernetes uses kube-bench's own detection.
+3. On k3s and RKE2, reads the service journal once (the checks would otherwise read a multi-GB journal dozens of times).
+4. Runs `kube-bench run --json` and deletes the folder, even if the run fails.
+
+**Accounts.** Servers onboarded before this feature need the onboarding script run again (`install`) to get the `run-kube-bench` helper. A host that logs in with an existing sudo account (for example `rocky`) runs the same script directly, without the helper.
+
+**Results** (cluster page → *CIS results*, or `/hosts/<id>/cis`):
+- a donut with the share of automated checks that pass, and totals for **Pass**, **Fail**, **Manual review** and **Not applicable**;
+- a stacked bar per CIS section (1.1 control-plane files, 1.2 API server, 4.2 kubelet, 5.x policies …);
+- a trend of the pass rate over past runs;
+- every failing check with what was found and the CIS remediation text.
+
+*Manual* checks are ones the benchmark says a person must review; they are not failures. Results are show-only: nothing is changed. Each check is also saved as a finding (`KB-<number>`) in the scan, so it appears in scan results, exports and comparisons.
+
+**Updates: new kube-bench and CIS versions.** New CIS benchmarks (for new Kubernetes, k3s and RKE2 versions) come with new kube-bench releases. On **Admin → Scan tools**, press **Check for updates**:
+- InfraShield asks GitHub for the latest release and reads its published checksums.
+- It downloads the archive once to verify the checksum and lists the benchmark sets it contains.
+- If a newer version exists, press **Use kube-bench X.Y.Z**. Nodes download and verify that release at the next run.
+- **Go back to built-in** returns to the version shipped with InfraShield (0.17.0).
+
+Each choice is recorded in the audit log. The dashboard machine needs HTTPS access to api.github.com and github.com for the check.
 
 ## Updating InfraShield (and starting clean)
 

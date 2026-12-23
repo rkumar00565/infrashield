@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block title %} · Scan tools{% endblock %}{% block body %}
+<h1>Scan tools</h1>
+<p class="lead">Outside tools InfraShield brings to a server for one scan and deletes afterwards. Each is an official release, checked against its published checksum before it runs.</p>
+<div class="card"><h2>kube-bench · CIS Kubernetes Benchmark</h2>
+<p>In use: <b>kube-bench {{ tools.kube_bench }}</b>{% if tools.kube_bench_custom %} <span class="pill">chosen here</span> <span class="mut small">(built-in: {{ tools.kube_bench_pinned }})</span>{% else %} <span class="pill good">built-in</span>{% endif %}</p>
+<p class="mut">New CIS benchmark versions (for new Kubernetes, k3s and RKE2 releases) arrive with new kube-bench releases. <b>Check for updates</b> asks GitHub for the latest release, verifies its checksum and lists the benchmarks it contains. Nothing changes until you press <b>Use</b>.</p>
+{% if role == 'admin' %}<form method="post" action="/tools/kube-bench/check" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Check for updates</button></form>
+{% if tools.kube_bench_custom %}<form method="post" action="/tools/kube-bench/reset" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="sec">Go back to built-in {{ tools.kube_bench_pinned }}</button></form>{% endif %}{% endif %}
+{% set av = tools.available %}{% if av %}<div class="card" style="margin-top:14px"><p>Latest release: <b><a href="{{ av.url }}" rel="noreferrer noopener">kube-bench {{ av.version }}</a></b> <span class="mut small">published {{ av.published }} · checked {{ tools.checked_at }}</span>
+{% if av.version == tools.kube_bench %} <span class="pill good">you use it</span>{% else %} <span class="pill s-medium">update available</span>{% endif %}</p>
+{% set cis_b = [] %}{% for b in av.benchmarks %}{% if b.startswith(('cis-', 'k3s-cis', 'rke2-cis', 'rke-cis')) %}{% set _ = cis_b.append(b) %}{% endif %}{% endfor %}<p class="mut small">{{ av.benchmarks|length }} benchmark sets, including: {{ cis_b|join(', ') }}</p>
+{% if role == 'admin' and av.version != tools.kube_bench %}<form method="post" action="/tools/kube-bench/use"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ av.version }}"><button>Use kube-bench {{ av.version }}</button> <span class="hint">recorded in the audit log</span></form>{% endif %}</div>{% endif %}</div>
+<div class="card"><h2>Trivy · vulnerabilities in packages and container images</h2><p>Built-in: <b>Trivy {{ tools.trivy }}</b>. Its vulnerability database is downloaded fresh at every scan, so new CVEs are found without updating InfraShield.</p></div>
+{% endblock %}

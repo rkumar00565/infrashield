@@ -857,3 +857,52 @@ def test_connection_test_failure_says_what_to_do():
     m = ui._test_help(a, "ConnectionRefusedError: [Errno 61] Connect call failed", None)
     assert "cannot reach 10.0.0.9 on port 22" in m
     assert "finish step 2" in ui._test_help(a, "host key not pinned", None)
+
+
+def test_cis_page_tools_update_and_scan_input(env, monkeypatch):
+    from test_kubebench import DATA, _fake_release
+    from infrashield import adapters, onboarding
+    db, client, tokens, app = env
+    a = client("alice")
+    s = Store(db)
+    s.upsert_asset(Asset(id="n1", host="10.0.0.1"))
+    assert "Not run yet" in a.get("/hosts/n1/cis").text
+    fs = adapters.parse_kube_bench("KUBEBENCH\t0.17.0\tk3s-cis-1.24\n" + DATA, Asset(id="n1", host="10.0.0.1"))
+    scan.persist(s, "production-safe", [scan.HostResult("n1", True, "", fs)], ("kube-bench",))
+    page = a.get("/hosts/n1/cis").text
+    assert "CIS Kubernetes Benchmark" in page and "% of automated checks pass" in page.replace("</b></div><div class=\"l\">", " ")
+    assert "Failing checks" in page and "How to fix" in page and "k3s-cis-1.24" in page and "conic-gradient" in page
+    # Scan tools: check for updates (fake GitHub), use it, and the scan sends that pin to the helper
+    app.state.fetch = _fake_release("0.18.0")
+    out = wait_job(a, post(a, "/tools/kube-bench/check").headers["location"])
+    assert "0.18.0 is available" in out
+    tp = a.get("/tools").text
+    assert "update available" in tp and "Use kube-bench 0.18.0" in tp and "k3s-cis-1.12" in tp
+    post(a, "/tools/kube-bench/use", version="0.18.0")
+    assert s.get_setting("kube_bench")["version"] == "0.18.0" and "chosen here" in a.get("/tools").text
+    seen = {}
+
+    async def fake_scan_all(assets, rules, tools=(), on_done=None, **kw):
+        seen["input"], seen["tools"] = adapters.KUBE_BENCH_INPUT, tools
+        r = [scan.HostResult(x.id, True, "", fs) for x in assets]
+        for x in r:
+            on_done(x)
+        return r
+    monkeypatch.setattr(schedule.scanner, "scan_all", fake_scan_all)
+    out = wait_job(a, post(a, "/hosts/n1/cis/scan").headers["location"])
+    assert seen["tools"] == ("kube-bench",) and seen["input"].startswith("0.18.0 ") and "CIS benchmark kube-bench" in out
+    post(a, "/tools/kube-bench/reset")
+    assert s.get_setting("kube_bench") is None and onboarding.KUBE_BENCH_VERSION in a.get("/tools").text
+    assert post(client("bob") if False else a, "/tools/kube-bench/use", version="9.9.9").headers["location"] == "/tools"
+    assert s.get_setting("kube_bench") is None                                  # only a checked release can be chosen
+
+
+def test_cluster_cis_page_without_nodes(env):
+    from infrashield.models import Cluster
+    db, client, tokens, app = env
+    a = client("alice")
+    kc = db.parent / "kc.yaml"
+    kc.write_text(KUBE)
+    Store(db).upsert_cluster(Cluster(id="k1", kubeconfig=str(kc)))
+    assert "No node hosts yet" in a.get("/clusters/k1/cis").text
+    assert post(a, "/clusters/k1/cis/scan").headers["location"] == "/clusters/k1/cis"

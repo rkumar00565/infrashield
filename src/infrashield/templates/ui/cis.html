@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %} · {{ title }}{% endblock %}{% block body %}
+<div class="page-head"><div class="grow"><h1>CIS Kubernetes Benchmark · {{ target }}</h1>
+<p class="lead" style="margin:0">Checks every node against the <b>CIS Kubernetes Benchmark</b> with <a href="https://github.com/aquasecurity/kube-bench" rel="noreferrer noopener">kube-bench</a> (Aqua Security). Read-only: kube-bench is downloaded from its official release, checksum-verified, run once on the node and deleted. Show-only: nothing is changed.</p></div>
+{% if role == 'admin' %}<form method="post" action="{{ run_url }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ 'Run again' if cis.scanned else 'Run CIS benchmark' }}</button></form>{% endif %}</div>
+<div class="tip">kube-bench <b>{{ tools.kube_bench }}</b>{% if tools.kube_bench_custom %} (chosen on <a href="/tools">Scan tools</a>){% endif %}. The benchmark version is picked per node from its distribution and Kubernetes version (k3s, RKE2 or plain Kubernetes). <b>Manual</b> checks are ones the CIS benchmark says a person must review; they are not failures. <a href="/tools">Check for kube-bench / CIS updates</a></div>
+{% if kind == 'cluster' and not nodes %}<div class="card empty"><h2>No node hosts yet</h2><p class="mut">kube-bench runs on the node servers. Add this cluster's nodes as hosts (the one-command setup does it), scan the cluster once, then run the benchmark.</p></div>
+{% elif not cis.scanned %}<div class="card empty"><h2>Not run yet</h2><p class="mut">Press <i>Run CIS benchmark</i>. It takes about 1–3 minutes per node (k3s and RKE2 nodes read their service journal once).</p></div>
+{% else %}{% set T = cis.totals %}{% set all = T.pass + T.fail + T.manual + T.info %}
+<div class="kpis">
+<div class="kpi"><div class="donut" role="img" aria-label="{{ cis.pct }}% of scored checks pass" style="background:conic-gradient(var(--good) 0 {{ cis.pct }}%, var(--critical) {{ cis.pct }}% 100%)"><b>{{ cis.pct }}%</b></div><div class="l">of automated checks pass</div></div>
+<div class="kpi"><div class="n good-t">{{ T.pass }}</div><div class="l">Pass</div></div>
+<div class="kpi"><div class="n crit-t">{{ T.fail }}</div><div class="l">Fail</div></div>
+<div class="kpi"><div class="n med-t">{{ T.manual }}</div><div class="l">Manual review</div></div>
+<div class="kpi"><div class="n mut">{{ T.info }}</div><div class="l">Not applicable</div></div></div>
+<div class="card"><div class="seg" role="img" aria-label="{{ T.pass }} pass, {{ T.fail }} fail, {{ T.manual }} manual, {{ T.info }} not applicable">{% if T.pass %}<i class="cis-pass" style="flex:{{ T.pass }}"></i>{% endif %}{% if T.fail %}<i class="cis-fail" style="flex:{{ T.fail }}"></i>{% endif %}{% if T.manual %}<i class="cis-manual" style="flex:{{ T.manual }}"></i>{% endif %}{% if T.info %}<i class="cis-info" style="flex:{{ T.info }}"></i>{% endif %}</div>
+<div class="legend"><span><i class="sw cis-pass"></i>Pass {{ T.pass }}</span><span><i class="sw cis-fail"></i>Fail {{ T.fail }}</span><span><i class="sw cis-manual"></i>Manual {{ T.manual }}</span><span><i class="sw cis-info"></i>Not applicable {{ T.info }}</span></div></div>
+{% for n in cis.nodes %}<h2>{{ n.id }}{% if n.scan %} <span class="mut small">· {{ n.tool }} · <a href="/scans/{{ n.scan }}">scan #{{ n.scan }}</a> · {{ n.pct }}% pass</span>{% endif %}</h2>
+{% if not n.scan %}<div class="card"><p class="mut">Not run on this node yet.</p></div>{% else %}
+<div class="card"><table><thead><tr><th>Section</th><th>Part</th><th style="width:38%">Result</th><th>Pass</th><th>Fail</th><th>Manual</th><th>N/A</th></tr></thead><tbody>
+{% for s in n.sections %}{% set tot = s.pass + s.fail + s.manual + s.info %}<tr><td>{{ s.name }}</td><td class="mut small">{{ s.role }}</td>
+<td><div class="seg" style="height:10px" role="img" aria-label="{{ s.pass }} pass, {{ s.fail }} fail, {{ s.manual }} manual">{% if s.pass %}<i class="cis-pass" style="flex:{{ s.pass }}"></i>{% endif %}{% if s.fail %}<i class="cis-fail" style="flex:{{ s.fail }}"></i>{% endif %}{% if s.manual %}<i class="cis-manual" style="flex:{{ s.manual }}"></i>{% endif %}{% if s.info %}<i class="cis-info" style="flex:{{ s.info }}"></i>{% endif %}</div></td>
+<td>{{ s.pass or '—' }}</td><td>{% if s.fail %}<b class="crit-t">{{ s.fail }}</b>{% else %}—{% endif %}</td><td>{{ s.manual or '—' }}</td><td class="mut">{{ s.info or '—' }}</td></tr>{% endfor %}</tbody></table>
+{% if n.history|length > 1 %}<h3 style="margin-top:16px">Trend: automated checks passing, per run</h3>
+<div class="trend" role="img" aria-label="pass rate per run">{% for h in n.history %}<a href="/scans/{{ h.scan }}" title="scan #{{ h.scan }} · {{ h.at }} · {{ h.pass }} pass, {{ h.fail }} fail"><i style="height:{{ [h.pct, 3]|max }}%"></i><span>{{ h.pct }}%</span></a>{% endfor %}</div>{% endif %}</div>{% endif %}{% endfor %}
+<h2>Failing checks ({{ cis.fails|length }})</h2>
+{% if cis.fails %}{% for f in cis.fails %}<details class="card"><summary><span class="pill s-{{ f.severity.value }}">{{ 'scored' if f.severity.value == 'medium' else 'not scored' }}</span> <b>{{ f.rule_id[3:] }}</b> {{ f.title }} <span class="mut small">· {{ f.asset_id }} · {{ f.component }}</span></summary>
+{% if f.actual %}<p><b>Found:</b> <code>{{ f.actual }}</code></p>{% endif %}<p><b>How to fix (from the CIS benchmark):</b></p><pre class="console" style="white-space:pre-wrap">{{ f.evidence }}</pre></details>{% endfor %}
+{% else %}<div class="card"><p>No failing checks. <span class="pill good">all automated checks pass</span></p></div>{% endif %}{% endif %}{% endblock %}

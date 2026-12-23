@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS skips (
   ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   PRIMARY KEY (asset_id, rule_id, component)
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -287,6 +291,14 @@ class Store:
     def get_inventory(self, scan_id: int, asset_id: str) -> dict | None:
         r = self.db.execute("SELECT data FROM inventory WHERE scan_id=? AND asset_id=?", (scan_id, asset_id)).fetchone()
         return json.loads(r["data"]) if r else None
+
+    def get_setting(self, key: str, default=None):
+        r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(r["value"]) if r else default
+
+    def set_setting(self, key: str, value) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, json.dumps(value)))
 
     def add_skip(self, asset_id: str, rule_id: str, component: str, reason: str, actor: str) -> None:
         with self.db:

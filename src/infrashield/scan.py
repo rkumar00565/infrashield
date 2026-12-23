@@ -39,6 +39,8 @@ async def scan_asset(asset: Asset, rules, tools: tuple[str, ...] = ()) -> HostRe
         facts.update(await collectors.collect(conn, [n for n in appinv.APP_EXTRA_COLLECTORS if n not in facts]))
         inv = appinv.host_inventory(facts)
         for tool in tools:
+            if tool == "kube-bench" and not inv.get("k8s_node"):
+                continue                                            # the CIS Kubernetes benchmark only applies to nodes
             found += await adapters.run_adapter(conn, asset, tool)
         if "trivy" in tools and inv.get("k8s_node"):          # a Kubernetes node: also scan its container images
             found += await adapters.run_adapter(conn, asset, "trivy-images")

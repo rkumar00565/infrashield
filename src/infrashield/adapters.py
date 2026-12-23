@@ -8,6 +8,7 @@ Parsers are pure functions so they can be tested against recorded output.
 from __future__ import annotations
 
 import json
+import shlex
 
 from . import connectivity
 from .models import Asset, Finding, Severity, Status
@@ -16,8 +17,10 @@ from .redact import redact
 LYNIS_CMD = "sudo -n /usr/local/libexec/infrashield/run-lynis 2>/dev/null"
 TRIVY_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy"
 TRIVY_IMAGES_CMD = "sudo -n /usr/local/libexec/infrashield/run-trivy-images"
-ADAPTER_TIMEOUT = {"lynis": 600, "trivy": 900, "trivy-images": 2400}
+KUBE_BENCH_CMD = "sudo -n /usr/local/libexec/infrashield/run-kube-bench"
+ADAPTER_TIMEOUT = {"lynis": 600, "trivy": 900, "trivy-images": 2400, "kube-bench": 1800}
 ADAPTER_MAX_OUTPUT = 60_000_000
+KUBE_BENCH_INPUT: str | None = None   # "VERSION SHA_AMD64 SHA_ARM64" chosen in Settings -> Scan tools; None = pinned release
 
 _TRIVY_SEV = {"CRITICAL": Severity.CRITICAL, "HIGH": Severity.HIGH, "MEDIUM": Severity.MEDIUM,
               "LOW": Severity.LOW, "UNKNOWN": Severity.INFO}
@@ -177,7 +180,52 @@ async def _available(conn, tool: str) -> bool:
     return r.exit_status == 0 and bool(r.stdout.strip())
 
 
-async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
+_KB_STATUS = {"PASS": Status.PASS, "FAIL": Status.FAIL, "WARN": Status.NOT_TESTED, "INFO": Status.NOT_APPLICABLE}
+
+
+def parse_kube_bench(text: str, asset: Asset) -> list[Finding]:
+    """kube-bench --json output, preceded by one 'KUBEBENCH<TAB>version<TAB>benchmark' line from the helper.
+
+    One finding per check: rule KB-<check number>, component '<section id> <section name>' and the node role
+    (master, node, etcd, controlplane, policies) in `expected`, so the CIS page can chart results per section.
+    PASS/FAIL map directly; WARN (a manual check) becomes NOT_TESTED, INFO becomes NOT_APPLICABLE.
+    """
+    version, bench, body = "", "", text
+    first, _, rest = text.partition("\n")
+    if first.startswith("KUBEBENCH\t"):
+        _, version, bench = (first.split("\t") + ["", ""])[:3]
+        body = rest
+    start = body.find("{")
+    if start < 0:
+        raise ValueError("kube-bench printed no JSON")
+    data = json.loads(body[start:])
+    tool = f"kube-bench {version} {bench}".strip()
+    out: list[Finding] = []
+    for control in data.get("Controls") or []:
+        role = control.get("node_type") or control.get("id") or ""
+        bench = bench if bench and bench != "auto" else (control.get("version") or bench)
+        for group in control.get("tests") or []:
+            section = f"{group.get('section', '')} {group.get('desc', '')}".strip()
+            for r in group.get("results") or []:
+                st = _KB_STATUS.get(str(r.get("status", "")).upper(), Status.ERROR)
+                scored = bool(r.get("scored"))
+                sev = Severity.MEDIUM if st == Status.FAIL and scored else (Severity.LOW if st == Status.FAIL else Severity.INFO)
+                actual = str(r.get("actual_value") or r.get("reason") or "").strip()
+                out.append(Finding(
+                    asset_id=asset.id, rule_id=f"KB-{r.get('test_number', '?')}", status=st, severity=sev,
+                    title=str(r.get("test_desc", "")).strip()[:300], component=section[:200],
+                    actual=redact(("manual check: " if st == Status.NOT_TESTED else "") + actual[:500]),
+                    expected=role, evidence=redact(str(r.get("remediation") or "").strip()[:2000]),
+                    tool=f"kube-bench {version} {bench}".strip(),
+                ))
+    if not out:
+        raise ValueError("kube-bench found no checks to run on this node")
+    return out
+
+
+async def run_adapter(conn, asset: Asset, tool: str, input: str | None = None) -> list[Finding]:
+    if tool == "kube-bench" and input is None:
+        input = (KUBE_BENCH_INPUT or "") + "\n"
     if tool not in ADAPTERS:
         raise ValueError(f"unknown tool '{tool}'")
     try:
@@ -185,7 +233,14 @@ async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
         if tool == "lynis" and not await _available(conn, tool):
             return [_gap(asset, tool, "not installed on host")]
         cmd, parser = ADAPTERS[tool]
-        r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT)
+        r = await connectivity.run(conn, cmd, timeout=ADAPTER_TIMEOUT[tool], max_output=ADAPTER_MAX_OUTPUT, input=input)
+        if tool == "kube-bench" and r.exit_status != 0 and _helper_missing(r.stderr):
+            if asset.username == "infrashield":
+                return [_gap(asset, tool, "the run-kube-bench helper is not on this server yet: refresh the server helpers "
+                                          "(run the onboarding script's install again), then scan again")]
+            from .onboarding import KUBE_BENCH_SCRIPT                 # an existing sudo account (e.g. rocky): run it directly
+            r = await connectivity.run(conn, "sudo -n sh -c " + shlex.quote(KUBE_BENCH_SCRIPT), timeout=ADAPTER_TIMEOUT[tool],
+                                       max_output=ADAPTER_MAX_OUTPUT, input=input)
         if tool == "trivy-images" and r.exit_status == 0 and not r.stdout.strip():
             return [_gap(asset, tool, "no container images found on this node")]
         if tool == "trivy" and r.exit_status == 0 and not r.stdout.strip():
@@ -202,5 +257,10 @@ async def run_adapter(conn, asset: Asset, tool: str) -> list[Finding]:
         return [_gap(asset, tool, f"{type(e).__name__}: {e}")]
 
 
+def _helper_missing(stderr: str) -> bool:
+    e = (stderr or "").lower()
+    return "command not found" in e or "password is required" in e or "not allowed" in e or "no such file" in e
+
+
 ADAPTERS = {"lynis": (LYNIS_CMD, parse_lynis_report), "trivy": (TRIVY_CMD, parse_trivy),
-            "trivy-images": (TRIVY_IMAGES_CMD, parse_trivy_images)}
+            "trivy-images": (TRIVY_IMAGES_CMD, parse_trivy_images), "kube-bench": (KUBE_BENCH_CMD, parse_kube_bench)}

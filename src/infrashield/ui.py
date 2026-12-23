@@ -34,8 +34,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import adapters, compare as comparing, connectivity, engine, enroll, export, hardening, inventory, k8s, k8sfix, keys, onboarding
-from . import report as reporting, schedule as schedule_mod
-from .models import Asset, Cluster, Status
+from . import kubebench, report as reporting, schedule as schedule_mod
+from .models import Asset, Cluster, Severity, Status
 from .store import Store
 
 env = Environment(loader=PackageLoader("infrashield", "templates/ui"), autoescape=select_autoescape(["html"]))
@@ -908,6 +908,148 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
         names = {n["name"] for n in inv.get("nodes", [])}
         return [a for a in s.list_assets() if a.host in ips or a.id in names or a.name in names]
 
+    def tool_versions(s: Store) -> dict:
+        pin = s.get_setting("kube_bench")
+        return {"kube_bench": pin["version"] if pin else onboarding.KUBE_BENCH_VERSION, "kube_bench_custom": bool(pin),
+                "kube_bench_pinned": onboarding.KUBE_BENCH_VERSION, "kube_bench_benchmarks": (pin or {}).get("benchmarks", []),
+                "trivy": onboarding.TRIVY_VERSION, "available": s.get_setting("kube_bench_available"),
+                "checked_at": s.get_setting("kube_bench_checked_at")}
+
+    app.state.fetch = kubebench.fetch                                         # tests replace this
+
+    @app.get("/tools")
+    def tools_page(request: Request, user: str = Depends(viewer)):
+        return page(request, "tools.html", tools=tool_versions(store()))
+
+    @app.post("/tools/kube-bench/check")
+    def tools_check(request: Request, user: str = Depends(admin)):
+        def work(log):
+            st = Store(db_path)
+            cur = tool_versions(st)
+            log.line("Asking GitHub for the latest kube-bench release (github.com/aquasecurity/kube-bench) ...")
+            info = kubebench.latest_release(app.state.fetch, log)
+            st.set_setting("kube_bench_available", info)
+            st.set_setting("kube_bench_checked_at", time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()))
+            st.audit(user, "tools.check", f"kube-bench latest {info['version']}")
+            if info["version"] == cur["kube_bench"]:
+                log.line(f"You already use the latest kube-bench, {info['version']}.")
+            else:
+                log.line(f"New kube-bench {info['version']} is available (you use {cur['kube_bench']}). Open Scan tools to switch.")
+            new = sorted(set(info["benchmarks"]) - set(cur["kube_bench_benchmarks"] or []))
+            if cur["kube_bench_benchmarks"] and new:
+                log.line("New CIS benchmarks in that release: " + ", ".join(new))
+            return "/tools"
+        return go(f"/jobs/{jobs.start('Check for kube-bench / CIS updates', user, work, back='/tools')}")
+
+    @app.post("/tools/kube-bench/use")
+    def tools_use(request: Request, user: str = Depends(admin), version: str = Form("")):
+        s = store()
+        info = s.get_setting("kube_bench_available")
+        if not info or info.get("version") != version:
+            flash(request, "Check for updates first, then choose that version.", "err")
+            return go("/tools")
+        s.set_setting("kube_bench", {k: info[k] for k in ("version", "sha256", "benchmarks")})
+        s.audit(user, "tools.use", f"kube-bench {version}")
+        flash(request, f"CIS scans now use kube-bench {version}. Servers download it (checksum-verified) at the next CIS run.")
+        return go("/tools")
+
+    @app.post("/tools/kube-bench/reset")
+    def tools_reset(request: Request, user: str = Depends(admin)):
+        s = store()
+        with s.db:
+            s.db.execute("DELETE FROM settings WHERE key='kube_bench'")
+        s.audit(user, "tools.reset", f"kube-bench back to pinned {onboarding.KUBE_BENCH_VERSION}")
+        flash(request, f"CIS scans use the built-in kube-bench {onboarding.KUBE_BENCH_VERSION} again.")
+        return go("/tools")
+
+    def cis_summary(s: Store, hosts: list[Asset]) -> dict:
+        """CIS Kubernetes Benchmark (kube-bench) results: the newest run on each node host, per section, plus history."""
+        out = {"nodes": [], "totals": {"pass": 0, "fail": 0, "manual": 0, "info": 0}, "fails": []}
+        kb = lambda f: f.rule_id.startswith("KB-")                                     # noqa: E731
+        for a in hosts:
+            hit = latest_with(s, a.id, kb)
+            if not hit:
+                out["nodes"].append({"id": a.id, "scan": None})
+                continue
+            sid, fs = hit
+            fs = [f for f in fs if kb(f)]
+            sections: dict[str, dict] = {}
+            for f in fs:
+                key = {"PASS": "pass", "FAIL": "fail", "NOT_TESTED": "manual"}.get(f.status.value, "info")
+                sec = sections.setdefault(f.component, {"name": f.component, "role": f.expected, "pass": 0, "fail": 0, "manual": 0, "info": 0})
+                sec[key] += 1
+                out["totals"][key] += 1
+                if key == "fail":
+                    out["fails"].append(f)
+            tot = {k: sum(x[k] for x in sections.values()) for k in ("pass", "fail", "manual", "info")}
+            history = []
+            for sc in s.list_scans()[:40]:
+                hf = [f for f in s.findings(sc["id"]) if f.asset_id == a.id and kb(f)]
+                if hf:
+                    p_, f_ = sum(f.status == Status.PASS for f in hf), sum(f.status == Status.FAIL for f in hf)
+                    history.append({"scan": sc["id"], "at": sc["started_at"][:16].replace("T", " "), "pass": p_, "fail": f_,
+                                    "pct": round(100 * p_ / max(p_ + f_, 1))})
+            out["nodes"].append({"id": a.id, "scan": sid, "tool": fs[0].tool if fs else "", "sections": list(sections.values()),
+                                 "tot": tot, "pct": round(100 * tot["pass"] / max(tot["pass"] + tot["fail"], 1)),
+                                 "history": list(reversed(history[:12]))})
+        t_ = out["totals"]
+        out["pct"] = round(100 * t_["pass"] / max(t_["pass"] + t_["fail"], 1))
+        out["scanned"] = any(n["scan"] for n in out["nodes"])
+        out["fails"].sort(key=lambda f: (f.severity != Severity.MEDIUM, f.asset_id, [int(x) if x.isdigit() else 0 for x in f.rule_id[3:].split(".")]))
+        return out
+
+    def cis_run(user: str, targets: list[Asset], back: str):
+        ids = ",".join(a.id for a in targets)
+
+        def work(log):
+            st = Store(db_path)
+            pin = st.get_setting("kube_bench") or {"version": onboarding.KUBE_BENCH_VERSION}
+            log.line(f"CIS Kubernetes Benchmark with kube-bench {pin['version']} on {ids}. Read-only. kube-bench is downloaded "
+                     "from its official GitHub release, checksum-verified, run once and deleted. A node with a large "
+                     "journal can take several minutes.")
+            sid, down = schedule_mod.execute_scan(st, None, "production-safe", "kube-bench", ids, on_event=log)
+            st.audit(user, "scan.cis", f"scan {sid} {ids}")
+            log.line(f"Scan {sid} saved" + (f"; {down} unreachable" if down else ""))
+            return back
+        return go(f"/jobs/{jobs.start(f'CIS benchmark (kube-bench) on {ids}', user, work, back=back)}")
+
+    @app.get("/clusters/{cid}/cis")
+    def cluster_cis(request: Request, cid: str, user: str = Depends(viewer)):
+        s = store()
+        c = get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        inv = s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None
+        nodes = cluster_nodes(s, inv)
+        return page(request, "cis.html", title=f"CIS benchmark · {cid}", target=c.id, kind="cluster", nodes=nodes,
+                    cis=cis_summary(s, nodes), run_url=f"/clusters/{cid}/cis/scan", tools=tool_versions(s))
+
+    @app.post("/clusters/{cid}/cis/scan")
+    def cluster_cis_scan(request: Request, cid: str, user: str = Depends(admin)):
+        s = store()
+        get_cluster(s, cid)
+        _, rows, _ = overview_rows(s)
+        row = next((r for r in rows if r["id"] == cid), None)
+        nodes = cluster_nodes(s, s.get_inventory(row["scan"]["scan"], cid) if row and row["scan"] else None)
+        if not nodes:
+            flash(request, "No node of this cluster is added as a host yet. Add the node servers as hosts, scan the "
+                           "cluster once, then run the CIS benchmark.", "err")
+            return go(f"/clusters/{cid}/cis")
+        return cis_run(user, nodes, f"/clusters/{cid}/cis")
+
+    @app.get("/hosts/{host_id}/cis")
+    def host_cis(request: Request, host_id: str, user: str = Depends(viewer)):
+        s = store()
+        a = get_host(s, host_id)
+        return page(request, "cis.html", title=f"CIS benchmark · {host_id}", target=a.id, kind="host", nodes=[a],
+                    cis=cis_summary(s, [a]), run_url=f"/hosts/{host_id}/cis/scan", tools=tool_versions(s))
+
+    @app.post("/hosts/{host_id}/cis/scan")
+    def host_cis_scan(request: Request, host_id: str, user: str = Depends(admin)):
+        s = store()
+        a = get_host(s, host_id)
+        return cis_run(user, [a], f"/hosts/{host_id}/cis")
+
     def image_summary(s: Store, row: dict) -> dict:
         """Container-image vulnerabilities for a cluster, from the latest image scan of each of its node hosts."""
         inv = s.get_inventory(row["scan"]["scan"], row["id"]) if row.get("scan") else None
@@ -961,7 +1103,8 @@ def create_app(db_path: Path, allowed_hosts: list[str] | None = None, allow_self
             for i in inv["images"]:
                 i["key"] = adapters.norm_image(i["image"])
                 i["vuln"] = img["images"].get(i["key"])
-        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, inv=inv, img=img, skips=s.skips(), sev_order=SEV, has_key=bool(c.fix_kubeconfig),
+        cis = cis_summary(s, cluster_nodes(s, inv)) if inv else None
+        return page(request, "cluster_detail.html", c=c, row=row, findings=fl, inv=inv, img=img, cis=cis, skips=s.skips(), sev_order=SEV, has_key=bool(c.fix_kubeconfig),
                     requests=s.k8s_requests(cid, 5), changes=s.k8s_changes(cid, 5))
 
     @app.get("/clusters/{cid}/images")
