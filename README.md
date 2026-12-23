@@ -237,6 +237,8 @@ kubectl config set-credentials infrashield --token="$TOKEN" --kubeconfig=infrash
 kubectl config set-context infrashield --cluster=prod --user=infrashield --kubeconfig=infrashield-kubeconfig.yaml
 chmod 600 infrashield-kubeconfig.yaml
 ```
+On **k3s** run these on the server node as root with `k3s kubectl` (for example `sudo /usr/local/bin/k3s kubectl ...`). The API address is `https://<server IP>:6443`, and the CA is the `certificate-authority-data` line in `/etc/rancher/k3s/k3s.yaml`, which you can copy into the kubeconfig as it is. For **RKE2** use `/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml`. For a longer-lived scan token use, for example, `--duration=8760h` (one year), and rotate it by creating a new one. Then upload the file on **Add Kubernetes**, press **Scan this cluster**, and on the cluster page press **Scan container images**.
+
 Keep that file on the operator machine only (it holds the token). InfraShield **rejects** kubeconfigs that use `exec` credential plugins or `insecure-skip-tls-verify`.
 
 ## 4. Import the inventory (operator machine)
